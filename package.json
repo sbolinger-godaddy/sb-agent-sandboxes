@@ -1,0 +1,28 @@
+{
+  "name": "sb-agent-sandboxes",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:docker": "pnpm --filter '@sb-agent-sandboxes/guest-agent...' build && SB_DOCKER_TESTS=1 pnpm --filter @sb-agent-sandboxes/sandbox-docker test",
+    "prepare": "simple-git-hooks"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "./scripts/pre-commit.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "^22.20.7",
+    "simple-git-hooks": "^2.14.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
