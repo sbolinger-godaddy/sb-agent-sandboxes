@@ -1,0 +1,33 @@
+{
+  "name": "@sb-agent-sandboxes/cli",
+  "version": "0.1.0",
+  "description": "`sb`: a small dev client for the control plane's local API.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "sb": "./bin/sb.mjs"
+  },
+  "exports": {
+    ".": {
+      "@sb-agent-sandboxes/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sb-agent-sandboxes/control-plane": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.12"
+  }
+}

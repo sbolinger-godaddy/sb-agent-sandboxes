@@ -24,6 +24,19 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2))
 
+  packages/cli:
+    dependencies:
+      '@sb-agent-sandboxes/control-plane':
+        specifier: workspace:*
+        version: link:../control-plane
+      ws:
+        specifier: ^8.18.0
+        version: 8.23.1
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.5.12
+        version: 8.18.2
+
   packages/control-plane:
     dependencies:
       '@earendil-works/chord':

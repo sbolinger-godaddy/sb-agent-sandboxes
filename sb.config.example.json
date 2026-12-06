@@ -1,0 +1,53 @@
+{
+  "stateDir": "./.sb-state",
+  "api": { "host": "127.0.0.1", "port": 7878 },
+  "sandbox": { "type": "docker" },
+  "secrets": { "type": "file", "path": "./secrets.local.json" },
+  "profiles": [
+    {
+      "name": "base",
+      "image": "node:22-bookworm-slim",
+      "cpu": 2,
+      "memoryMb": 2048,
+      "egressPolicy": "none"
+    }
+  ],
+  "egressPolicies": [{ "name": "none", "rules": [] }],
+  "providers": [
+    {
+      "id": "fake",
+      "type": "fake",
+      "scripts": [
+        {
+          "turns": [
+            [
+              {
+                "type": "tool",
+                "name": "bash",
+                "arguments": { "command": "echo hello from sandbox && uname -a" }
+              }
+            ],
+            [
+              {
+                "type": "tool",
+                "name": "write",
+                "arguments": { "path": "hello.txt", "content": "written by the agent\n" }
+              }
+            ],
+            [{ "type": "tool", "name": "read", "arguments": { "path": "hello.txt" } }],
+            [{ "type": "text", "text": "I ran a command, wrote hello.txt and read it back." }]
+          ]
+        }
+      ]
+    },
+    { "id": "anthropic", "type": "anthropic", "apiKeySecret": "ANTHROPIC_API_KEY" },
+    {
+      "id": "openai",
+      "type": "openai-compatible",
+      "baseUrl": "https://api.openai.com/v1",
+      "apiKeySecret": "OPENAI_API_KEY",
+      "models": [{ "id": "gpt-4o-mini" }]
+    }
+  ],
+  "defaultModel": { "provider": "fake", "model": "fake-model" }
+}
