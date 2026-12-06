@@ -130,6 +130,22 @@ Up to **10 concurrent sandboxes**, each sized for Docker + headless Chromium (~4
 - **Alternative substrates**: a `Sandbox` interface (`start`, `restore`, `pause`, `exec`, `destroy`) with Firecracker as the production implementation and Docker as the local-dev implementation.
 - **Phone / web clients**: the app speaks a documented protocol; nothing is Electron-specific server-side.
 
+## Infrastructure & repo hygiene
+
+**Infrastructure as code lives in this repo.** AWS CDK (TypeScript), so the whole project is one language. A Terraform/OpenTofu module is welcome as a contribution but not an MVP deliverable.
+
+**Public shape, private values.** The repo holds the *shape* of the infrastructure; the operator's own account holds the *values*.
+
+- *In the repo:* CDK stacks (VPC with private subnets, sandbox host launch template, control plane service, least-privilege IAM policies, security groups, Secrets Manager *references*, snapshot bucket, logging), the Packer/image build for the sandbox base image and guest kernel, and an example config with placeholders.
+- *Never in the repo:* account IDs, role/cert identifiers, VPC/subnet IDs, hostnames, gateway URLs, whitelisted principals, secret values. These live in a gitignored local config and in Secrets Manager; account and region come from the deployer's AWS profile.
+
+**Guardrails.**
+- `.gitignore` covers all local config.
+- `gitleaks` runs as a pre-commit hook and in CI; a pasted ARN or token fails the build.
+- CI runs `cdk synth` with only placeholder config to prove nothing environment-specific has leaked into code.
+
+**On publishing architecture.** Public IaC reveals the layout. The security model is isolation, default-deny egress, and no inbound paths — not obscurity — so this is acceptable, and is standard for open-source infrastructure.
+
 ## Acceptance criteria (MVP)
 
 **Session & auth**
@@ -165,4 +181,4 @@ Up to **10 concurrent sandboxes**, each sized for Docker + headless Chromium (~4
 3. **Docker inside the VM.** Nested Docker inside Firecracker works but the image/layer cache is lost when the sandbox is deleted. Acceptable, or should project snapshots pre-warm common images?
 4. **Retention defaults.** Idle → sleep after how long? Sleep → delete after how long? Conversation retention forever?
 5. **Local dev substrate parity.** How much of the security model should the Docker substrate enforce (egress broker yes; vsock no)? Proposal: same broker, Unix socket instead of vsock, documented as "not a security boundary."
-6. **Name and license.** Apache-2.0 or MIT?
+6. **License.** Apache-2.0 or MIT?
