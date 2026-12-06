@@ -12,8 +12,9 @@
     "format": "biome check --write .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "test:docker": "pnpm --filter '@sb-agent-sandboxes/guest-agent...' build && SB_DOCKER_TESTS=1 pnpm --filter @sb-agent-sandboxes/sandbox-docker test",
-    "prepare": "simple-git-hooks"
+    "test:docker": "pnpm --filter '@sb-agent-sandboxes/cli...' build && SB_DOCKER_TESTS=1 pnpm --filter @sb-agent-sandboxes/sandbox-docker --filter @sb-agent-sandboxes/cli test",
+    "prepare": "simple-git-hooks",
+    "sb": "node packages/cli/bin/sb.mjs"
   },
   "simple-git-hooks": {
     "pre-commit": "./scripts/pre-commit.sh"

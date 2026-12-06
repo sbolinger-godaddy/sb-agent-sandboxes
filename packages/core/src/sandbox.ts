@@ -96,4 +96,14 @@ export interface SandboxProvider {
    * resources are cleaned up before the promise rejects.
    */
   create(profile: SandboxProfile): Promise<Sandbox>;
+
+  /**
+   * Returns a handle to a sandbox this provider created earlier, for example
+   * after the control plane restarted. Resolves `undefined` when no such
+   * sandbox exists any more (or `id` names something this provider did not
+   * create), so the caller can create a fresh one. The handle may be in any
+   * state; check `status()` before `connect()`. `profile` is the one the
+   * sandbox was created with; providers need not re-validate it.
+   */
+  attach(id: string, profile: SandboxProfile): Promise<Sandbox | undefined>;
 }

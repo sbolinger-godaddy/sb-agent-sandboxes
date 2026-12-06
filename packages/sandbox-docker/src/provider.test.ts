@@ -92,3 +92,44 @@ describe("DockerSandboxProvider (fake docker)", () => {
     await expect(p.create(profile)).rejects.toThrow(/guest agent bundle not found/);
   });
 });
+
+describe("DockerSandboxProvider.attach (fake docker)", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "sb-docker-attach-"));
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  const provider = (docker: DockerCli) =>
+    new DockerSandboxProvider({ docker, stateDir: join(dir, "state"), connectMode: "exec" });
+  const id = "sb-0123456789ab";
+
+  it("returns a handle for a container carrying its sandbox-id label", async () => {
+    const { docker } = fakeDocker({
+      inspect: (args) =>
+        args.includes("{{json .Config.Labels}}")
+          ? JSON.stringify({ "io.github.sb-agent-sandboxes.sandbox-id": id })
+          : JSON.stringify({ Status: "running", ExitCode: 0, Error: "" }),
+    });
+    const sandbox = await provider(docker).attach(id, profile);
+    expect(sandbox?.id).toBe(id);
+    expect((await sandbox?.status())?.state).toBe("running");
+  });
+
+  it("returns undefined for a missing container", async () => {
+    const { docker } = fakeDocker({
+      inspect: (args) => {
+        throw new DockerCliError(args, `Error: No such container: ${id}`, 1);
+      },
+    });
+    expect(await provider(docker).attach(id, profile)).toBeUndefined();
+  });
+
+  it("refuses containers it did not create", async () => {
+    const { docker, calls } = fakeDocker({ inspect: () => JSON.stringify({ other: "label" }) });
+    expect(await provider(docker).attach(id, profile)).toBeUndefined();
+    expect(await provider(docker).attach("postgres", profile)).toBeUndefined();
+    // The malformed id never reaches docker.
+    expect(calls.filter((c) => c.includes("postgres"))).toEqual([]);
+  });
+});

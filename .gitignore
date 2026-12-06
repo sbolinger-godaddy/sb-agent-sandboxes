@@ -17,3 +17,7 @@ cdk.out/
 .DS_Store
 .idea/
 .vscode/
+
+# Control plane: the real config and its state
+sb.config.json
+.sb-state/
