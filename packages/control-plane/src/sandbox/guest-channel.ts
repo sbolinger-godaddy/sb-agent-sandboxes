@@ -180,7 +180,21 @@ export class GuestChannel {
     return `${this.idPrefix}-${this.nextId++}`;
   }
 
-  private connection(): Promise<Live> {
+  /**
+   * An open connection. A request registered on a connection that already
+   * closed would never be answered or failed, so a dead one is replaced here,
+   * synchronously before the caller registers its request.
+   */
+  private async connection(): Promise<Live> {
+    const live = await this.connecting();
+    if (live.conn.isOpen) return live;
+    if (this.live) this.live = undefined;
+    const fresh = await this.connecting();
+    if (!fresh.conn.isOpen) throw new GuestConnectionError("connection to the guest closed");
+    return fresh;
+  }
+
+  private connecting(): Promise<Live> {
     if (this.closed) return Promise.reject(new GuestConnectionError("channel is closed"));
     this.live ??= this.connectWithRetries();
     // A failed attempt is forgotten so the next request tries again.

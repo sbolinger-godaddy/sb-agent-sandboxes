@@ -202,3 +202,21 @@ describe("SandboxExecutionEnv conformance", () => {
     });
   });
 });
+
+describe("GuestChannel after a silent disconnect", () => {
+  it("does not hand out a connection that already closed", async () => {
+    const dir2 = await mkdtemp(join(tmpdir(), "sb-env-dead-"));
+    try {
+      const guest = inMemoryGuest(dir2);
+      const channel = new GuestChannel({ connect: guest.connect, retryDelayMs: 1 });
+      await channel.fs({ type: "fs.stat", path: dir2 });
+      // Close the host side without waiting for the close event to propagate.
+      guest.hostSides[0]?.destroy();
+      const exec = await channel.exec({ argv: ["echo", "ok"] }, { onOutput: () => {} });
+      expect((await exec.done).exitCode).toBe(0);
+      expect(guest.connections()).toBe(2);
+    } finally {
+      await rm(dir2, { recursive: true, force: true });
+    }
+  });
+});
