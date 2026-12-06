@@ -1,71 +1,17 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { duplexPair } from "node:stream";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  type Sandbox,
-  type SandboxProfile,
-  SandboxProfileSchema,
-  type SandboxProvider,
-  type SandboxState,
-  UnsupportedError,
-} from "@sb-agent-sandboxes/core";
-import { serveConnection } from "@sb-agent-sandboxes/guest-agent";
+import { SandboxProfileSchema } from "@sb-agent-sandboxes/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { watchSession } from "../api/events.js";
 import type { SessionEvent } from "../api/protocol.js";
 import { FakeProviderSchema } from "../config.js";
 import { silentLogger } from "../log.js";
 import { buildModels } from "../providers/index.js";
+import { InProcessProvider } from "../testing/in-process-provider.js";
 import { SessionManager } from "./manager.js";
 import { SANDBOX_RECREATED_NOTE } from "./sandboxes.js";
-
-/**
- * A SandboxProvider whose "sandboxes" are directories served by the real
- * guest agent in-process. Survives a SessionManager restart, like Docker.
- */
-class InProcessProvider implements SandboxProvider {
-  /** Every sandbox's guest agent runs in this one directory, standing in for `/workspace`. */
-  readonly name = "in-process";
-  readonly capabilities = { pauseResume: false };
-  readonly sandboxes = new Map<string, { dir: string; state: SandboxState }>();
-  created = 0;
-
-  constructor(private readonly root: string) {}
-
-  async create(profile: SandboxProfile): Promise<Sandbox> {
-    const id = `ip-${++this.created}`;
-    const dir = this.root;
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    this.sandboxes.set(id, { dir, state: "running" });
-    return this.handle(id, profile);
-  }
-
-  async attach(id: string, profile: SandboxProfile): Promise<Sandbox | undefined> {
-    return this.sandboxes.has(id) ? this.handle(id, profile) : undefined;
-  }
-
-  private handle(id: string, profile: SandboxProfile): Sandbox {
-    const box = this.sandboxes.get(id) as { dir: string; state: SandboxState };
-    return {
-      id,
-      profile,
-      connect: async () => {
-        const [host, guest] = duplexPair();
-        serveConnection(guest, { cwd: box.dir });
-        return host;
-      },
-      pause: () => Promise.reject(new UnsupportedError("pause", this.name)),
-      resume: () => Promise.reject(new UnsupportedError("resume", this.name)),
-      destroy: async () => {
-        this.sandboxes.delete(id);
-      },
-      status: async () => ({ id, state: this.sandboxes.has(id) ? box.state : "destroyed" }),
-    };
-  }
-}
 
 const profile = SandboxProfileSchema.parse({ name: "base", image: "unused", egressPolicy: "none" });
 const fake = FakeProviderSchema.parse({
