@@ -1,0 +1,27 @@
+{
+  "name": "@sb-agent-sandboxes/sandbox-docker",
+  "version": "0.1.0",
+  "description": "SandboxProvider backed by Docker containers, for local development.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sb-agent-sandboxes/core": "workspace:*",
+    "@sb-agent-sandboxes/guest-agent": "workspace:*",
+    "@sb-agent-sandboxes/protocol": "workspace:*"
+  }
+}

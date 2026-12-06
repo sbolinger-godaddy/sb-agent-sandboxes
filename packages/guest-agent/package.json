@@ -1,0 +1,30 @@
+{
+  "name": "@sb-agent-sandboxes/guest-agent",
+  "version": "0.1.0",
+  "description": "Process that runs inside a sandbox and executes protocol requests.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./bundle": "./dist/guest-agent.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && pnpm run bundle",
+    "bundle": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --conditions=source --outfile=dist/guest-agent.mjs --log-level=warning",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sb-agent-sandboxes/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

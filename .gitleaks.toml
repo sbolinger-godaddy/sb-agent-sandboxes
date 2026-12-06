@@ -1,0 +1,35 @@
+# gitleaks configuration. Runs in the pre-commit hook and in CI.
+# Docs: https://github.com/gitleaks/gitleaks#configuration
+#
+# Extends the default ruleset with rules for things that are not credentials
+# but must never appear in this public repository: AWS account IDs and ARNs
+# that name a real account.
+
+title = "sb-agent-sandboxes"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aws-arn-with-account"
+description = "AWS ARN containing a 12-digit account ID"
+regex = '''arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:\d{12}:'''
+keywords = ["arn:aws"]
+
+[[rules]]
+id = "aws-account-id-assignment"
+description = "AWS account ID assigned to an account-like key"
+regex = '''(?i)(?:account[_-]?id|aws[_-]?account|accountid)["']?\s*[:=]\s*["']?\d{12}\b'''
+keywords = ["account"]
+
+[[rules]]
+id = "aws-ecr-registry"
+description = "ECR registry hostname (embeds an account ID)"
+regex = '''\b\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com\b'''
+keywords = ["dkr.ecr"]
+
+[allowlist]
+description = "Documentation placeholders"
+# 123456789012 / 111122223333 are the AWS documentation example accounts.
+regexes = ['''123456789012''', '''111122223333''']
+paths = ['''(^|/)pnpm-lock\.yaml$''', '''(^|/)LICENSE$''']

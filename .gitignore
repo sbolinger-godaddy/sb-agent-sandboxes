@@ -1,4 +1,19 @@
-.DS_Store
+# Dependencies and build output
 node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local configuration and secrets — never commit operator-specific values
 .env
+.env*
 *.local
+*.local.*
+config.local.*
+cdk.context.json
+cdk.out/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
