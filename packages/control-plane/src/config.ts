@@ -27,18 +27,27 @@ const ScriptStepSchema = z.discriminatedUnion("type", [
 ]);
 
 /**
- * Deterministic scripted model for tests and demos. Each turn is one model
- * response: a list of steps (text and/or tool calls). A turn that contains a
- * tool call ends with stop reason `toolUse`. Responses are chosen from the
- * conversation itself (the number of assistant turns since the last user
- * message), not a counter, so a restarted control plane replays the same
- * script position instead of skipping ahead.
+ * Deterministic scripted model for tests and demos. A run picks the first
+ * script whose `match` occurs in the latest user message (a script without
+ * `match` matches anything). Each turn is one model response: text and/or
+ * tool calls; a turn with a tool call ends with stop reason `toolUse`.
+ *
+ * The turn is chosen from the conversation itself (assistant turns since the
+ * latest user message), not a counter, so a restarted control plane replays
+ * the same script position instead of skipping ahead.
  */
 export const FakeProviderSchema = z.object({
   id: ResourceNameSchema,
   type: z.literal("fake"),
   model: z.string().min(1).default("fake-model"),
-  turns: z.array(z.array(ScriptStepSchema).min(1)).min(1),
+  scripts: z
+    .array(
+      z.object({
+        match: z.string().min(1).optional(),
+        turns: z.array(z.array(ScriptStepSchema).min(1)).min(1),
+      }),
+    )
+    .min(1),
 });
 
 /** pi-ai's built-in Anthropic provider; the key comes from the SecretBackend. */

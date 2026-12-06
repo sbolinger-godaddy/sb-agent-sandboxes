@@ -10,9 +10,14 @@ import { buildModels, buildProvider, scriptedResponse } from "./index.js";
 const fake = FakeProviderSchema.parse({
   id: "fake",
   type: "fake",
-  turns: [
-    [{ type: "tool", name: "bash", arguments: { command: "echo hi" } }],
-    [{ type: "text", text: "done" }],
+  scripts: [
+    { match: "slow", turns: [[{ type: "text", text: "slow script" }]] },
+    {
+      turns: [
+        [{ type: "tool", name: "bash", arguments: { command: "echo hi" } }],
+        [{ type: "text", text: "done" }],
+      ],
+    },
   ],
 });
 
@@ -31,6 +36,11 @@ describe("fake provider", () => {
 
     const second = scriptedResponse(fake, [user("go"), assistant]);
     expect(second).toMatchObject({ stopReason: "stop", content: [{ type: "text", text: "done" }] });
+  });
+
+  it("picks the script matching the latest user message", () => {
+    const reply = scriptedResponse(fake, [user("go"), assistant, user("now the slow part")]);
+    expect(reply.content[0]).toMatchObject({ type: "text", text: "slow script" });
   });
 
   it("starts over for each user message and ends runs past the script", () => {

@@ -16,11 +16,11 @@ import {
 import type { FakeProviderConfig } from "../config.js";
 
 /**
- * Picks the scripted turn for a request: the number of assistant messages
- * since the last user message. The script position therefore lives in the
- * durable transcript, so a request retried after a crash gets the same turn.
- * Past the end of the script, the last turn is answered with a plain text
- * reply so the run always ends.
+ * Picks the scripted response for a request: the script matching the latest
+ * user message, at the number of assistant messages since it. The position
+ * therefore lives in the durable transcript, so a request retried after a
+ * crash gets the same turn. Past the end of a script (or with no matching
+ * script) the reply is plain text, so the run always ends.
  */
 export function scriptedResponse(
   config: FakeProviderConfig,
@@ -30,8 +30,10 @@ export function scriptedResponse(
   messages.forEach((m, i) => {
     if (m.role === "user") lastUser = i;
   });
+  const userText = lastUser < 0 ? "" : textOf(messages[lastUser] as Message);
+  const script = config.scripts.find((s) => s.match === undefined || userText.includes(s.match));
   const turn = messages.slice(lastUser + 1).filter((m) => m.role === "assistant").length;
-  const steps = config.turns[turn];
+  const steps = script?.turns[turn];
   if (!steps) return fauxAssistantMessage(fauxText("(fake provider: script finished)"));
   const content = steps.map((step, index) =>
     step.type === "text"
@@ -43,6 +45,11 @@ export function scriptedResponse(
   );
   const usesTools = steps.some((step) => step.type === "tool");
   return fauxAssistantMessage(content, { stopReason: usesTools ? "toolUse" : "stop" });
+}
+
+function textOf(message: Message): string {
+  if (typeof message.content === "string") return message.content;
+  return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 }
 
 export function createFakeProvider(config: FakeProviderConfig): Provider {

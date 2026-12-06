@@ -6,7 +6,7 @@ const base: ConfigInput = {
   sandbox: { type: "docker" },
   profiles: [{ name: "base", image: "node:22-bookworm-slim", egressPolicy: "none" }],
   egressPolicies: [{ name: "none", rules: [] }],
-  providers: [{ id: "fake", type: "fake", turns: [[{ type: "text", text: "hi" }]] }],
+  providers: [{ id: "fake", type: "fake", scripts: [{ turns: [[{ type: "text", text: "hi" }]] }] }],
   defaultModel: { provider: "fake", model: "fake-model" },
 };
 
