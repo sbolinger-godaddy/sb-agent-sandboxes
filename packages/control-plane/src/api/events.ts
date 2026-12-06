@@ -92,7 +92,9 @@ export class EventTranslator {
     }
     if (AssistantEntry.is(entry) && message?.role === "assistant") {
       const assistant = message as AssistantMessage;
+      const streamed = this.partialText;
       this.partialText = "";
+      this.partialAttempt = -1;
       for (const block of assistant.content) {
         if (block.type !== "toolCall") continue;
         this.toolOutput.set(block.id, "");
@@ -105,7 +107,13 @@ export class EventTranslator {
         });
       }
       const text = textOf(assistant.content);
-      if (text !== "") this.emit({ type: "assistant.message", sessionId: this.sessionId, text });
+      if (text === "") return;
+      // Text committed in one step (or faster than progress commits) never streamed: send the rest as a delta,
+      // so deltas always add up to the message.
+      const rest = text.startsWith(streamed) ? text.slice(streamed.length) : text;
+      if (rest !== "")
+        this.emit({ type: "assistant.delta", sessionId: this.sessionId, text: rest });
+      this.emit({ type: "assistant.message", sessionId: this.sessionId, text });
       return;
     }
     if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
