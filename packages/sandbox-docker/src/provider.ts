@@ -77,6 +77,8 @@ export interface DockerSandboxProviderOptions {
 }
 
 const PROVIDER_NAME = "docker";
+/** Ids this provider generates; anything else is not one of its containers. */
+const SANDBOX_ID = /^sb-[0-9a-f]{12}$/;
 
 export class DockerSandboxProvider implements SandboxProvider {
   readonly name = PROVIDER_NAME;
@@ -129,6 +131,34 @@ export class DockerSandboxProvider implements SandboxProvider {
       throw error;
     }
     return sandbox;
+  }
+
+  /**
+   * Reattaches to a container created by a provider with the same `stateDir`
+   * (the direct-socket connect mode finds the socket there). Containers
+   * without this provider's sandbox-id label are treated as absent.
+   */
+  async attach(id: string, profileInput: SandboxProfile): Promise<Sandbox | undefined> {
+    if (!SANDBOX_ID.test(id)) return undefined;
+    const profile = SandboxProfileSchema.parse(profileInput);
+    let labels: Record<string, string> | null;
+    try {
+      const out = await this.docker.run([
+        "inspect",
+        "--type",
+        "container",
+        "--format",
+        "{{json .Config.Labels}}",
+        id,
+      ]);
+      labels = JSON.parse(out) as Record<string, string> | null;
+    } catch (error) {
+      if (error instanceof DockerCliError && error.isNotFound) return undefined;
+      throw error;
+    }
+    if (labels?.[`${LABEL}.sandbox-id`] !== id) return undefined;
+    const hostSocketDir = join(await this.ensureStateDir(), id);
+    return new DockerSandbox(id, profile, this.docker, hostSocketDir, this.connectMode);
   }
 
   private ensureStateDir(): Promise<string> {

@@ -6,7 +6,7 @@
   "type": "module",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "@sb-agent-sandboxes/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && pnpm run bundle",
-    "bundle": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --conditions=source --outfile=dist/guest-agent.mjs --log-level=warning",
+    "bundle": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --conditions=@sb-agent-sandboxes/source --outfile=dist/guest-agent.mjs --log-level=warning",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
