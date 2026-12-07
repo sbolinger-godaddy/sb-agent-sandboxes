@@ -43,6 +43,8 @@
   },
   "devDependencies": {
     "@sb-agent-sandboxes/guest-agent": "workspace:*",
+    "@smithy/eventstream-codec": "^4.5.2",
+    "@smithy/util-utf8": "^4.5.2",
     "@types/ws": "^8.5.12"
   }
 }

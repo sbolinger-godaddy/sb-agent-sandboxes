@@ -2,10 +2,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
-import { FileSecretBackend, UnsupportedError } from "@sb-agent-sandboxes/core";
+import { FileSecretBackend } from "@sb-agent-sandboxes/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeProviderSchema, ProviderConfigSchema } from "../config.js";
-import { buildModels, buildProvider, scriptedResponse } from "./index.js";
+import { buildModels, scriptedResponse } from "./index.js";
 
 const fake = FakeProviderSchema.parse({
   id: "fake",
@@ -103,15 +103,5 @@ describe("keyed providers", () => {
     expect(catalog.length).toBeGreaterThan(0);
     expect(catalog.every((m) => m.provider === "claude")).toBe(true);
     expect((await models.getAuth("claude"))?.auth.apiKey).toBe("sk-ant");
-  });
-
-  it("refuses the reserved sigv4-gateway provider with UnsupportedError", () => {
-    const config = ProviderConfigSchema.parse({
-      id: "gw",
-      type: "sigv4-gateway",
-      baseUrl: "https://gateway.example.com",
-      region: "us-east-1",
-    });
-    expect(() => buildProvider(config, {})).toThrow(UnsupportedError);
   });
 });

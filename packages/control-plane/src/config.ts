@@ -84,17 +84,52 @@ export const OpenAICompatibleProviderSchema = z.object({
 });
 
 /**
- * RESERVED: an enterprise gateway authenticated by AWS SigV4 (PLAN.md,
- * "LLM providers"). Accepted by the schema so configs can be written ahead
- * of time; building it fails with `UnsupportedError` until implemented.
+ * An enterprise LLM gateway authenticated by AWS SigV4 (PLAN.md, "LLM
+ * providers"): a thin auth layer over the `format` the gateway speaks. See
+ * `providers/sigv4.ts`. The URL and role are operator values: keep them in
+ * the gitignored `sb.config.json`.
  */
-export const SigV4GatewayProviderSchema = z.object({
-  id: ResourceNameSchema,
-  type: z.literal("sigv4-gateway"),
-  baseUrl: z.url({ protocol: /^https$/ }),
-  region: z.string().min(1),
-  service: z.string().min(1).default("execute-api"),
-});
+export const SigV4GatewayProviderSchema = z
+  .object({
+    id: ResourceNameSchema,
+    type: z.literal("sigv4-gateway"),
+    /** `openai-compatible` (chat completions) or `bedrock` (Bedrock ConverseStream). */
+    format: z.enum(["openai-compatible", "bedrock"]),
+    /** The gateway, e.g. `https://llm-gateway.example.com/v1` (openai) or its Bedrock endpoint. */
+    baseUrl: z.url({ protocol: /^https$/ }),
+    region: z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "must be an AWS region"),
+    /** SigV4 service name. openai-compatible: default `execute-api`; bedrock: always `bedrock`. */
+    service: z
+      .string()
+      .regex(/^[a-z0-9-]{1,64}$/)
+      .optional(),
+    /** Assume this role (from the host's identity) before signing. */
+    assumeRoleArn: z
+      .string()
+      .regex(/^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@/-]+$/, "must be an IAM role ARN")
+      .optional(),
+    /** bedrock only: use HTTP/1.1 (the AWS SDK's Bedrock client defaults to HTTP/2). */
+    forceHttp1: z.boolean().default(false),
+    models: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          contextWindow: z.number().int().positive().default(200_000),
+          maxTokens: z.number().int().positive().default(16_384),
+          reasoning: z.boolean().default(false),
+        }),
+      )
+      .min(1),
+  })
+  .superRefine((p, ctx) => {
+    if (p.format === "bedrock" && p.service !== undefined && p.service !== "bedrock") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["service"],
+        message: "the bedrock format is signed by the AWS SDK as service bedrock",
+      });
+    }
+  });
 
 export const ProviderConfigSchema = z.discriminatedUnion("type", [
   FakeProviderSchema,
