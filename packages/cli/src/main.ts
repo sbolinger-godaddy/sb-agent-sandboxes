@@ -13,7 +13,9 @@
  *   --config PATH   default ./sb.config.json, or $SB_CONFIG
  *   --auth SCHEME   token | sigv4 | mtls; default the config's `api.auth.type`
  *   --url URL       API URL, e.g. an SSM port-forward on another local port;
- *                   default from the config's `api`. Loopback only.
+ *                   default from the config's `api`. Loopback only. With
+ *                   `--auth sigv4|mtls` and no `--config`, no local config
+ *                   file is needed.
  *   --cert/--key    client certificate and key (PEM) for `--auth mtls`;
  *   --ca            CA (PEM) that signed the server certificate
  *
@@ -74,8 +76,15 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
     return command ? 0 : 2;
   }
   try {
-    const config = await loadConfig(values.config);
-    if (command === "serve") return await serve(config, io);
+    // A remote client (`--url` with sigv4 or mtls) needs no local config:
+    // the server's config, with its allowlists, stays on the server.
+    const remote =
+      command !== "serve" &&
+      values.url !== undefined &&
+      values.auth !== undefined &&
+      values.auth !== "token";
+    const config = remote && !configGiven(argv) ? undefined : await loadConfig(values.config);
+    if (command === "serve") return await serve(config as ResolvedConfig, io);
     const client = await clientFor(config, values);
     switch (command) {
       case "new": {
@@ -141,6 +150,14 @@ function parse(argv: string[]) {
   });
 }
 
+/** `--config` or `$SB_CONFIG` was given, rather than the default path. */
+function configGiven(argv: readonly string[]): boolean {
+  return (
+    process.env.SB_CONFIG !== undefined ||
+    argv.some((a) => a === "--config" || a.startsWith("--config="))
+  );
+}
+
 function required(value: string | undefined, name: string): string {
   if (value === undefined || value === "") throw new Error(`missing <${name}>`);
   return value;
@@ -150,16 +167,17 @@ type Values = ReturnType<typeof parse>["values"];
 
 /** Builds the API client for `--auth` (default: the scheme the config's server uses). */
 export async function clientFor(
-  config: ResolvedConfig,
+  config: ResolvedConfig | undefined,
   values: Partial<Values>,
 ): Promise<ApiClient> {
-  const configured = config.api.auth;
-  const scheme = values.auth ?? configured.type;
-  const host = config.api.host === "::1" ? "[::1]" : config.api.host;
+  const configured = config?.api.auth;
+  const scheme = values.auth ?? configured?.type ?? "token";
   const protocol = scheme === "mtls" ? "https" : "http";
-  const url = values.url ?? `${protocol}://${host}:${config.api.port}`;
+  const host = config?.api.host === "::1" ? "[::1]" : (config?.api.host ?? "127.0.0.1");
+  const url = values.url ?? `${protocol}://${host}:${config?.api.port ?? 7878}`;
   switch (scheme) {
     case "token": {
+      if (!config) throw new Error("--auth token needs the server's config (for its state dir)");
       const tokenPath = tokenPathFor(config);
       let token: string;
       try {
@@ -172,8 +190,8 @@ export async function clientFor(
       return new ApiClient(url, token);
     }
     case "sigv4": {
-      const fromConfig = configured.type === "sigv4" ? configured : undefined;
-      const region = values.region ?? fromConfig?.region ?? process.env.AWS_REGION;
+      const fromConfig = configured?.type === "sigv4" ? configured : undefined;
+      const region = values.region || fromConfig?.region || process.env.AWS_REGION || undefined;
       if (!region)
         throw new Error("--auth sigv4 needs a region (--region, api.auth.region, or AWS_REGION)");
       const audience = values.audience ?? fromConfig?.audience;

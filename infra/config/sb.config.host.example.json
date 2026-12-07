@@ -1,0 +1,58 @@
+{
+  "stateDir": "/srv/sb/state",
+  "api": {
+    "host": "127.0.0.1",
+    "port": 7878,
+    "auth": {
+      "type": "sigv4",
+      "region": "us-east-1",
+      "allow": ["arn:aws:iam::123456789012:role/REPLACE_ME-operator-role"]
+    }
+  },
+  "sandbox": {
+    "type": "firecracker",
+    "kernelPath": "/srv/sb/images/vmlinux",
+    "images": {
+      "base": "/srv/sb/images/base/rootfs.ext4",
+      "browser": "/srv/sb/images/browser/rootfs.ext4"
+    },
+    "uid": 64000,
+    "gid": 64000,
+    "stateDir": "/srv/sb/fc"
+  },
+  "secrets": { "type": "aws-secrets-manager", "prefix": "sb", "region": "us-east-1" },
+  "egress": { "audit": { "stderr": false, "file": "egress-audit.jsonl" } },
+  "idle": { "timeoutSeconds": 600, "deleteAfterSeconds": 604800 },
+  "profiles": [
+    { "name": "base", "image": "base", "cpu": 2, "memoryMb": 4096, "egressPolicy": "git" },
+    { "name": "browser", "image": "browser", "cpu": 2, "memoryMb": 4096, "egressPolicy": "git" }
+  ],
+  "egressPolicies": [
+    {
+      "name": "git",
+      "rules": [
+        {
+          "host": "github.com",
+          "pathPrefixes": ["/your-org/"],
+          "inject": {
+            "secret": "GITHUB_TOKEN",
+            "format": { "type": "basic", "username": "x-access-token" }
+          }
+        },
+        { "host": "registry.npmjs.org" }
+      ]
+    }
+  ],
+  "providers": [
+    { "id": "anthropic", "type": "anthropic", "apiKeySecret": "ANTHROPIC_API_KEY" },
+    {
+      "id": "gateway",
+      "type": "sigv4-gateway",
+      "format": "openai-compatible",
+      "baseUrl": "https://llm-gateway.example.com/v1",
+      "region": "us-east-1",
+      "models": [{ "id": "REPLACE_ME-model" }]
+    }
+  ],
+  "defaultModel": { "provider": "anthropic", "model": "claude-sonnet-5-5" }
+}
