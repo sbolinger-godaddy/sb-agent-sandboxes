@@ -24,13 +24,17 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aws-sdk/credential-providers": "^3.1186.0",
     "@sb-agent-sandboxes/control-plane": "workspace:*",
+    "@smithy/types": "^4.21.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "@earendil-works/chord": "~1.8.0",
     "@earendil-works/pi-ai": "~1.8.0",
     "@earendil-works/pi-durable": "~1.8.0",
+    "@sb-agent-sandboxes/core": "workspace:*",
+    "@sb-agent-sandboxes/guest-agent": "workspace:*",
     "@types/ws": "^8.5.12"
   }
 }

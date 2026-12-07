@@ -16,10 +16,12 @@
  */
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { type WebSocket, WebSocketServer } from "ws";
 import type { z } from "zod";
+import type { ApiTlsOptions } from "../auth/mtls.js";
 import type { Logger } from "../log.js";
 import { SessionError, type SessionManager } from "../sessions/manager.js";
 import type { Authenticator, Principal } from "./auth.js";
@@ -49,6 +51,8 @@ export interface ApiServerOptions {
   logger: Logger;
   host: "127.0.0.1" | "::1";
   port: number;
+  /** Serve HTTPS (required for mTLS). Default plain HTTP on loopback. */
+  tls?: ApiTlsOptions;
 }
 
 export interface ApiServer {
@@ -191,7 +195,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
     return { principal, route: r, pathname };
   };
 
-  const server: Server = createServer((request, response) => {
+  const onRequest = (request: IncomingMessage, response: ServerResponse) => {
     const started = Date.now();
     const requestId = randomUUID();
     let sessionId: string | undefined;
@@ -228,7 +232,22 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
         }
       }
     })();
-  });
+  };
+  const tls = options.tls;
+  const server: Server = tls
+    ? createHttpsServer(
+        {
+          key: tls.key,
+          cert: tls.cert,
+          minVersion: "TLSv1.3",
+          requestCert: tls.requestClientCert,
+          // With a client CA, the handshake itself refuses unverified chains.
+          rejectUnauthorized: tls.requestClientCert && tls.clientCa !== undefined,
+          ...(tls.clientCa ? { ca: tls.clientCa } : {}),
+        },
+        onRequest,
+      )
+    : createServer(onRequest);
 
   server.on("upgrade", (request, socket, head) => {
     void (async () => {
@@ -293,7 +312,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
   });
   const address = server.address() as AddressInfo;
   const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
-  const url = `http://${host}:${address.port}`;
+  const url = `${tls ? "https" : "http"}://${host}:${address.port}`;
   logger.info("api listening", { url });
 
   return {

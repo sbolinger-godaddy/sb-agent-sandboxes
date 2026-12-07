@@ -17,6 +17,9 @@ import {
 } from "@sb-agent-sandboxes/core";
 import { AuditConfigSchema, MAX_SECRET_CACHE_MS } from "@sb-agent-sandboxes/egress-broker";
 import { z } from "zod";
+import { validateAllowEntry } from "./auth/arn.js";
+import { normalizeFingerprint } from "./auth/mtls.js";
+import { DEFAULT_SIGV4_AUDIENCE, SIGV4_MAX_EXPIRES_SECONDS } from "./auth/sigv4.js";
 
 const ScriptStepSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string() }),
@@ -193,6 +196,62 @@ const SandboxProviderSchema = z.discriminatedUnion("type", [
   FirecrackerSandboxSchema,
 ]);
 
+const AwsRegionSchema = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "must be an AWS region");
+
+/**
+ * How API clients authenticate (docs/auth.md). Allowlists are operator
+ * values: keep them in the gitignored `sb.config.json`, never in the repo.
+ */
+export const ApiAuthSchema = z.discriminatedUnion("type", [
+  /** One local operator token in `<stateDir>/api-token` (default). */
+  z.object({ type: z.literal("token") }),
+  /** Whitelisted AWS principals, proven by a presigned `sts:GetCallerIdentity`. */
+  z.object({
+    type: z.literal("sigv4"),
+    region: AwsRegionSchema,
+    /** IAM user ARNs, IAM role ARNs (any session), or single assumed-role session ARNs. */
+    allow: z
+      .array(
+        z.string().superRefine((entry, ctx) => {
+          try {
+            validateAllowEntry(entry);
+          } catch (error) {
+            ctx.addIssue({ code: "custom", message: (error as Error).message });
+          }
+        }),
+      )
+      .min(1),
+    /** Signed into every token, so tokens for this API are useless elsewhere. */
+    audience: z
+      .string()
+      .regex(/^[A-Za-z0-9._:-]{1,128}$/)
+      .default(DEFAULT_SIGV4_AUDIENCE),
+    /** Default the regional endpoint; set to an STS VPC endpoint's URL to keep it private. */
+    stsEndpoint: z.url({ protocol: /^https$/ }).optional(),
+    maxClockSkewSeconds: z.number().int().min(0).max(SIGV4_MAX_EXPIRES_SECONDS).default(30),
+  }),
+  /** HTTPS with a required client certificate, pinned by SHA-256 fingerprint. */
+  z.object({
+    type: z.literal("mtls"),
+    certPath: z.string().min(1),
+    keyPath: z.string().min(1),
+    /** Also require client chains to verify against this CA. */
+    clientCaPath: z.string().min(1).optional(),
+    allow: z
+      .array(
+        z.string().superRefine((value, ctx) => {
+          try {
+            normalizeFingerprint(value);
+          } catch (error) {
+            ctx.addIssue({ code: "custom", message: (error as Error).message });
+          }
+        }),
+      )
+      .min(1),
+  }),
+]);
+export type ApiAuthConfig = z.infer<typeof ApiAuthSchema>;
+
 export const ConfigSchema = z
   .object({
     /** Where the conversation database, API token and sandbox sockets live. */
@@ -202,6 +261,7 @@ export const ConfigSchema = z
         /** Loopback only; the API is never exposed on another interface. */
         host: z.enum(["127.0.0.1", "::1"]).default("127.0.0.1"),
         port: z.number().int().min(0).max(65535).default(7878),
+        auth: ApiAuthSchema.default({ type: "token" }),
       })
       .prefault({}),
     sandbox: SandboxProviderSchema,
@@ -303,6 +363,17 @@ export function parseConfig(raw: unknown, baseDir: string): ResolvedConfig {
     ...(config.secrets?.type === "file"
       ? { secrets: { ...config.secrets, path: resolve(baseDir, config.secrets.path) } }
       : {}),
+    api: { ...config.api, auth: resolveAuthPaths(config.api.auth, baseDir) },
+  };
+}
+
+function resolveAuthPaths(auth: ApiAuthConfig, baseDir: string): ApiAuthConfig {
+  if (auth.type !== "mtls") return auth;
+  return {
+    ...auth,
+    certPath: resolve(baseDir, auth.certPath),
+    keyPath: resolve(baseDir, auth.keyPath),
+    ...(auth.clientCaPath ? { clientCaPath: resolve(baseDir, auth.clientCaPath) } : {}),
   };
 }
 
