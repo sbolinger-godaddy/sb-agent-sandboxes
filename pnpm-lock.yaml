@@ -38,25 +38,28 @@ importers:
         version: 1.8.0(esbuild@0.28.2)(ws@8.23.1)
       '@earendil-works/pi-ai':
         specifier: ~1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        version: 1.8.0(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@earendil-works/pi-durable':
         specifier: ~1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(esbuild@0.28.2)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        version: 1.8.0(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(esbuild@0.28.2)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@types/ws':
         specifier: ^8.5.12
         version: 8.18.2
 
   packages/control-plane:
     dependencies:
+      '@aws-sdk/credential-providers':
+        specifier: ^3.1186.0
+        version: 3.1186.0
       '@earendil-works/chord':
         specifier: ~1.8.0
         version: 1.8.0(esbuild@0.28.2)(ws@8.23.1)
       '@earendil-works/pi-ai':
         specifier: ~1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        version: 1.8.0(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@earendil-works/pi-durable':
         specifier: ~1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(esbuild@0.28.2)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        version: 1.8.0(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(esbuild@0.28.2)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@earendil-works/pi-schema':
         specifier: ~1.8.0
         version: 1.8.0
@@ -75,6 +78,15 @@ importers:
       '@sb-agent-sandboxes/sandbox-firecracker':
         specifier: workspace:*
         version: link:../sandbox-firecracker
+      '@smithy/hash-node':
+        specifier: ^4.5.2
+        version: 4.5.2
+      '@smithy/protocol-http':
+        specifier: ^5.6.2
+        version: 5.6.2
+      '@smithy/signature-v4':
+        specifier: ^5.7.6
+        version: 5.7.6
       ws:
         specifier: ^8.18.0
         version: 8.23.1
@@ -185,6 +197,10 @@ packages:
     resolution: {integrity: sha512-lJO8Trx8KKaI6Q75Zl1tvi/HcCtVCJOse1OJ3pZJGu5U0Ud73ATw++5ZfExfBJTNlkhu0UspaF6jbkT9ueeTdQ==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-cognito-identity@3.972.86':
+    resolution: {integrity: sha512-vYH6n4TR6TFRFr1giXn+Jp72ATS6jj0KhKuRn8IU+jZ7Ts3SK9QD3o3wzl6bTwY/npHAEavPJpviG3amXYHv3w==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-env@3.972.87':
     resolution: {integrity: sha512-pNJu3e53eT3qE52CXQdWioYOOvc0GH/CaRMYTPPg9cayIVeEBnYpwcb6zuWgl6f17S+mwOSTjZW+9WiNUOsTvg==}
     engines: {node: '>=20.0.0'}
@@ -219,6 +235,10 @@ packages:
 
   '@aws-sdk/credential-provider-web-identity@3.972.93':
     resolution: {integrity: sha512-77+EJoxk3zV3osIHq3jpMDdwnqlx24xuT2GQ+QPYaudRekXcQ6tdJho4E93eLDig0DTyXtzGxK+3HrOYXN4Y5w==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-providers@3.1186.0':
+    resolution: {integrity: sha512-+XzneBjJoJIeNHqINDdV9fNiMCYULD5YmuYOUAQJx2ymxCZvjuFgmiLhu8mzn7fmvMgbr9nzmkvq/8RXsrynMg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/eventstream-handler-node@3.972.44':
@@ -710,12 +730,20 @@ packages:
     resolution: {integrity: sha512-h8BdMUrUBhMhMaeK7QqAdINRZezCGuYOCpcOZZ1ewxbHST9rdTd09xwNpvLTYfzDRehxQiReK4SKbdYZxBA+ew==}
     engines: {node: '>=18.0.0'}
 
+  '@smithy/hash-node@4.5.2':
+    resolution: {integrity: sha512-OcD8fGClTkP0BWHVEAgUp1RZyCw8cKfqTPQ+DgrSF5jvR8zKkw2Aud79L4G/1Fu3QKLcsHExxRIPQCcKx7+xkg==}
+    engines: {node: '>=18.0.0'}
+
   '@smithy/node-http-handler@4.12.1':
     resolution: {integrity: sha512-ThMkboGeONWXAelq9FvGsuJC4rOi+qyC4/zhUF58xYpxUg5sQKx2VXZYJmtNjr4dSuBJ1HeJXETQILCz3wOHvw==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/node-http-handler@4.14.2':
     resolution: {integrity: sha512-i1uORV1v3qBqP43ayRKzIdm1q5x14tf8N4Dd06/QUX1Szm6VxHMrTsu20X5E63UFsaNZCRjI4SXG0jDmqYa+3w==}
+    engines: {node: '>=18.0.0'}
+
+  '@smithy/protocol-http@5.6.2':
+    resolution: {integrity: sha512-Asd04MaxODN6FNY8EPTeCAM4kPNi3jDUAjZU0Y4F9rHvpLUrrUo7KLcxFgSthywFr6dZfIyDLIJda6jxmVTk5w==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/signature-v4@5.7.6':
@@ -1392,7 +1420,7 @@ snapshots:
   '@aws-sdk/client-bedrock-runtime@3.1127.0':
     dependencies:
       '@aws-sdk/core': 3.981.3
-      '@aws-sdk/credential-provider-node': 3.972.82
+      '@aws-sdk/credential-provider-node': 3.972.101
       '@aws-sdk/eventstream-handler-node': 3.972.44
       '@aws-sdk/middleware-eventstream': 3.972.40
       '@aws-sdk/middleware-websocket': 3.972.69
@@ -1424,6 +1452,14 @@ snapshots:
       '@smithy/signature-v4': 5.7.6
       '@smithy/types': 4.21.0
       bowser: 2.15.1
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-cognito-identity@3.972.86':
+    dependencies:
+      '@aws-sdk/nested-clients': 3.998.6
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.42.0
+      '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-env@3.972.87':
@@ -1521,6 +1557,25 @@ snapshots:
       '@aws-sdk/nested-clients': 3.998.6
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.42.0
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-providers@3.1186.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.3
+      '@aws-sdk/credential-provider-cognito-identity': 3.972.86
+      '@aws-sdk/credential-provider-env': 3.972.87
+      '@aws-sdk/credential-provider-http': 3.972.90
+      '@aws-sdk/credential-provider-ini': 3.973.34
+      '@aws-sdk/credential-provider-login': 3.972.95
+      '@aws-sdk/credential-provider-node': 3.972.101
+      '@aws-sdk/credential-provider-process': 3.972.87
+      '@aws-sdk/credential-provider-sso': 3.973.31
+      '@aws-sdk/credential-provider-web-identity': 3.972.93
+      '@aws-sdk/nested-clients': 3.998.6
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.42.0
+      '@smithy/credential-provider-imds': 4.6.0
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -1649,7 +1704,7 @@ snapshots:
       esbuild: 0.28.2
       ws: 8.23.1
 
-  '@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-ai@1.8.0(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -1660,7 +1715,7 @@ snapshots:
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0
       https-proxy-agent: 9.1.0
-      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       partial-json: 0.1.7
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -1679,10 +1734,10 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-durable@1.8.0(@smithy/signature-v4@5.7.6)(esbuild@0.28.2)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-durable@1.8.0(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(esbuild@0.28.2)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@earendil-works/chord': 1.8.0(esbuild@0.28.2)(ws@8.23.1)
-      '@earendil-works/pi-ai': 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+      '@earendil-works/pi-ai': 1.8.0(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@earendil-works/pi-codemode': 1.8.0
       '@earendil-works/pi-images': 0.1.1
       '@earendil-works/pi-schema': 1.8.0
@@ -1918,6 +1973,11 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@smithy/hash-node@4.5.2':
+    dependencies:
+      '@smithy/core': 3.42.0
+      tslib: 2.9.1
+
   '@smithy/node-http-handler@4.12.1':
     dependencies:
       '@smithy/core': 3.42.0
@@ -1928,6 +1988,11 @@ snapshots:
     dependencies:
       '@smithy/core': 3.42.0
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@smithy/protocol-http@5.6.2':
+    dependencies:
+      '@smithy/core': 3.42.0
       tslib: 2.9.1
 
   '@smithy/signature-v4@5.7.6':
@@ -2286,9 +2351,10 @@ snapshots:
 
   obug@3.0.0: {}
 
-  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7):
+  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.82
+      '@smithy/hash-node': 4.5.2
       '@smithy/signature-v4': 5.7.6
       google-auth-library: 10.9.1
       ws: 8.23.1

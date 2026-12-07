@@ -9,10 +9,10 @@
  * Implementations must compare credentials in constant time and must never
  * log them.
  *
- * This slice ships `BearerTokenAuthenticator`. PLAN.md's whitelisted mTLS
- * client certificates and SigV4-signed AWS principals are later
- * implementations of the same interface; sessions will then be bound to the
- * principal that created them (`Principal.id`).
+ * Implementations: `BearerTokenAuthenticator` (one local operator token,
+ * this file), `SigV4Authenticator` (whitelisted AWS principals, `sigv4.ts`)
+ * and `MtlsAuthenticator` (whitelisted client certificates, `mtls.ts`).
+ * Sessions are bound to the principal that created them (`Principal.id`).
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -20,7 +20,11 @@ import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
 
 export interface Principal {
-  /** Stable identifier of the caller, safe to log. */
+  /**
+   * Stable identifier of the caller, safe to log, and the owner recorded on
+   * every session it creates. Two requests with the same `id` are the same
+   * caller; implementations must derive it only from verified credentials.
+   */
   readonly id: string;
 }
 

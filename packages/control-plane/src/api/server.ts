@@ -5,6 +5,9 @@
  * - Binds to 127.0.0.1 / ::1 only (the config schema allows nothing else).
  * - Every request, including WebSocket upgrades, is authenticated by the
  *   `Authenticator` before routing; failures get 401 with no detail.
+ * - Sessions are bound to the principal that created them: every session
+ *   route passes `Principal.id` to the `SessionManager`, which answers 404
+ *   for another principal's session.
  * - No CORS: no `Access-Control-*` headers are ever sent, and requests
  *   carrying an `Origin` header are refused, so a web page in the operator's
  *   browser cannot drive the API even if it learned the token.
@@ -19,7 +22,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 import type { z } from "zod";
 import type { Logger } from "../log.js";
 import { SessionError, type SessionManager } from "../sessions/manager.js";
-import type { Authenticator } from "./auth.js";
+import type { Authenticator, Principal } from "./auth.js";
 import { watchSession } from "./events.js";
 import {
   AnswerBodySchema,
@@ -142,28 +145,34 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const sockets = new Set<WebSocket>();
 
-  const handle = async (request: IncomingMessage, response: ServerResponse, r: Route) => {
+  const handle = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    r: Route,
+    principal: Principal,
+  ) => {
+    const owner = principal.id;
     switch (r.kind) {
       case "list":
-        return send(response, 200, { sessions: await sessions.list() });
+        return send(response, 200, { sessions: await sessions.list(owner) });
       case "create": {
         const body = await readJson(request, CreateSessionBodySchema);
-        return send(response, 201, await sessions.create(body.profile));
+        return send(response, 201, await sessions.create(owner, body.profile));
       }
       case "get":
-        return send(response, 200, await sessions.get(r.id));
+        return send(response, 200, await sessions.get(owner, r.id));
       case "message": {
         const body = await readJson(request, SendMessageBodySchema);
-        const submission = await sessions.send(r.id, body.text, body.requestId);
+        const submission = await sessions.send(owner, r.id, body.text, body.requestId);
         return send(response, 202, { submissionId: String(submission.id) });
       }
       case "answer": {
         const body = await readJson(request, AnswerBodySchema);
-        await sessions.answer(r.id, body.text);
+        await sessions.answer(owner, r.id, body.text);
         return send(response, 200, { ok: true });
       }
       case "archive":
-        return send(response, 200, await sessions.archive(r.id));
+        return send(response, 200, await sessions.archive(owner, r.id));
       case "events":
         throw new HttpError(426, "upgrade_required", "connect with a WebSocket");
     }
@@ -202,7 +211,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
         const admitted = await admit(request);
         routeKind = admitted.route.kind;
         sessionId = "id" in admitted.route ? admitted.route.id : undefined;
-        await handle(request, response, admitted.route);
+        await handle(request, response, admitted.route, admitted.principal);
         if (admitted.route.kind === "create" && response.statusCode === 201) sessionId = "(new)";
       } catch (error) {
         if (error instanceof HttpError) {
@@ -229,7 +238,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
         if (admitted.route.kind !== "events")
           throw new HttpError(404, "not_found", "no such route");
         sessionId = admitted.route.id;
-        const conversation = await sessions.conversation(sessionId);
+        const conversation = await sessions.conversation(admitted.principal.id, sessionId);
         const id = sessionId;
         wss.handleUpgrade(request, socket, head, (ws) => {
           sockets.add(ws);
