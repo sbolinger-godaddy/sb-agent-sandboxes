@@ -28,6 +28,7 @@ import { type AuditRecord, EgressBroker } from "@sb-agent-sandboxes/egress-broke
 import { type FakeUpstream, startFakeUpstream } from "@sb-agent-sandboxes/egress-broker/testing";
 import { isType, TestHost } from "@sb-agent-sandboxes/protocol/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { sandboxProxyEnv } from "./egress.js";
 import { DockerSandboxProvider } from "./provider.js";
 
 const IMAGE = process.env.SB_DOCKER_TEST_IMAGE ?? "node:22-bookworm-slim";
@@ -180,6 +181,28 @@ describe.skipIf(!enabled)("egress through the broker (real docker)", () => {
     );
     expect(opaque.stdout).toBe("200\nhello from registry.example.test GET /left-pad\n");
     expect(audit.at(-1)).toMatchObject({ mode: "tunnel", decision: "allow", injected: false });
+  });
+
+  it("sets no environment in the sandbox beyond the image's and the proxy/CA settings", {
+    timeout: 60_000,
+  }, async () => {
+    const env = (
+      await sh("node -e 'console.log(Object.keys(process.env).sort().join(\"\\n\"))'")
+    ).stdout
+      .trim()
+      .split("\n");
+    const imageEnv = execFileSync(
+      "docker",
+      ["image", "inspect", IMAGE, "--format", "{{range .Config.Env}}{{println .}}{{end}}"],
+      { encoding: "utf8" },
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split("=")[0]);
+    // Set by Docker/the shell for every container, not by the provider.
+    const runtime = ["HOME", "HOSTNAME", "PWD", "SHLVL", "_", "OLDPWD"];
+    const fromProvider = env.filter((k) => !imageEnv.includes(k) && !runtime.includes(k));
+    expect(fromProvider.sort()).toEqual(Object.keys(sandboxProxyEnv()).sort());
   });
 
   it("(b) leaves no secret bytes anywhere the sandbox can look", { timeout: 120_000 }, async () => {

@@ -1,6 +1,6 @@
 # Control plane
 
-The control plane (`packages/control-plane`) is the one long-running service. It owns conversations, runs the agent loop, decides when sandboxes exist, and serves an authenticated local API. The sandbox only executes tools: no LLM credentials, conversation history, or agent loop ever live inside it (PLAN.md, "Agent loop in the control plane, not the VM").
+The control plane (`packages/control-plane`) is the one long-running service. It owns conversations, runs the agent loop, decides when sandboxes exist, runs the egress broker (see [egress.md](egress.md)), and serves an authenticated local API. The sandbox only executes tools: no LLM credentials, conversation history, or agent loop ever live inside it (PLAN.md, "Agent loop in the control plane, not the VM").
 
 ```
  sb / desktop app ──HTTP+WS, bearer token──► API server (127.0.0.1)
@@ -158,12 +158,13 @@ Other properties of the API:
 
 | Key | Meaning |
 |---|---|
-| `stateDir` | SQLite store, API token, Docker sandbox socket directories. |
+| `stateDir` | SQLite store, API token, Docker sandbox socket directories, and (by default) the egress broker's CA and audit log under `egress/`. |
 | `api` | `{host: "127.0.0.1" \| "::1", port}`. |
 | `sandbox` | `{type: "docker", network?, connectMode?}`. |
-| `secrets` | `{type: "file", path}` or `{type: "env", prefix}`. Required if any provider names an `apiKeySecret`. |
+| `secrets` | `{type: "file", path}` or `{type: "env", prefix}`. Required if any provider names an `apiKeySecret` or any egress policy injects a credential. |
 | `profiles` | `SandboxProfile[]` from `@sb-agent-sandboxes/core`. |
-| `egressPolicies` | `EgressPolicy[]`. Validated, and every profile must reference one, but **not enforced yet**: the egress broker is a later slice. The Docker sandbox network is `--internal` (no route out) in the meantime. |
+| `egressPolicies` | `EgressPolicy[]`. Every profile references one; the egress broker enforces it. See [egress.md](egress.md). |
+| `egress` | `{enabled?, stateDir?, listen?, relayImage?, uplinkNetwork?, secretCacheMs?, audit?: {stderr, file}}`. `sb serve` starts the broker in-process. With `enabled: false` sandboxes get no network at all. |
 | `providers` | LLM providers (above). |
 | `defaultModel` | `{provider, model}` for new sessions. |
 | `workdir` | The agent's working directory in the sandbox (default `/workspace`). |

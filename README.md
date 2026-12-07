@@ -15,15 +15,16 @@ Roughly "Amp Orbs for one person, that you run yourself."
 | `packages/protocol` | Guest <-> host message types (zod schemas) and the length-prefixed JSON framing used over vsock / Unix sockets. |
 | `packages/core` | Pluggable interfaces and their security contracts: `Sandbox` / `SandboxProvider`, `SecretBackend`, `EgressPolicy` (with the pure `decide()` function), `SandboxProfile`. Ships `EnvSecretBackend` and `FileSecretBackend` for local use. |
 | `packages/guest-agent` | The small process that runs inside a sandbox, listens on a socket, and executes exec / file requests. Bundled to a single file for baking into images. |
-| `packages/sandbox-docker` | `SandboxProvider` backed by Docker, for local development. Not a security boundary. |
+| `packages/egress-broker` | The egress broker: each sandbox's only way out. Enforces `EgressPolicy`, terminates TLS where a rule inspects requests, injects credentials, guards against DNS rebinding, audits every decision. Also the `sb-egress` CLI. See [docs/egress.md](docs/egress.md). |
+| `packages/sandbox-docker` | `SandboxProvider` backed by Docker, for local development. Not a security boundary. With egress on, each sandbox gets its own network whose only peer is a relay to the broker. |
 | `packages/control-plane` | The long-running service: sessions, the durable agent loop (Pi Durable over SQLite), the sandbox `ExecutionEnv`, LLM providers, and the authenticated local API. See [docs/control-plane.md](docs/control-plane.md). |
 | `packages/cli` | `sb`, a small dev client for the local API. |
 
-Not built yet: egress/secret broker runtime, Firecracker provider, AWS infrastructure, desktop app.
+Not built yet: Firecracker provider, AWS infrastructure, desktop app.
 
 ## Run it locally
 
-You need Node 22, pnpm and a running Docker daemon. No API key is needed for the first run: the `fake` provider plays back a scripted agent.
+You need Node 22, pnpm and a running Docker daemon (Engine 28 or later, for the isolated sandbox networks). No API key is needed for the first run: the `fake` provider plays back a scripted agent.
 
 ```sh
 pnpm install
@@ -31,7 +32,7 @@ pnpm build                                  # builds every package, including th
 cp sb.config.example.json sb.config.json    # gitignored; edit freely
 ```
 
-The example config also lists Anthropic and OpenAI providers that read their keys from `secrets.local.json`. For the first run, either delete those two provider entries and the `secrets` block, or create the secrets file (below). Then:
+The example config also lists Anthropic and OpenAI providers, and a `git` egress policy, that read their secrets from `secrets.local.json`. For the first run, either delete those two provider entries, the `git` profile and policy, and the `secrets` block, or create the secrets file (below). Then:
 
 ```sh
 pnpm sb serve                     # terminal 1: control plane on 127.0.0.1:7878
@@ -41,7 +42,7 @@ pnpm sb ls                        # sessions, their state and sandbox
 pnpm sb archive 2                 # stop it and remove its sandbox
 ```
 
-On the first message the control plane starts a Docker sandbox from the profile's image. The fake agent runs `bash`, writes `hello.txt`, reads it back and answers. Kill `sb serve` while a tool is running and start it again: the run continues where it stopped.
+On the first message the control plane starts a Docker sandbox from the profile's image. The fake agent runs `bash`, writes `hello.txt`, reads it back and answers. The sandbox's only way out is the egress broker, which `sb serve` runs in-process. The `base` profile's policy `none` denies everything; the `git` profile allows `registry.npmjs.org`, and `github.com/your-org/` with your `GITHUB_TOKEN` injected by the broker (edit the org placeholder first). Every decision lands in `.sb-state/egress/egress-audit.jsonl`. See [docs/egress.md](docs/egress.md). Kill `sb serve` while a tool is running and start it again: the run continues where it stopped.
 
 State (the SQLite conversation store, the API token, sandbox sockets) lives in `.sb-state/`. The API token is generated on first start, mode 0600; `sb` reads it from there.
 
@@ -51,7 +52,7 @@ Keys never go in `sb.config.json`. Put them in a secrets file that only you can 
 
 ```sh
 cat > secrets.local.json <<'JSON'
-{ "ANTHROPIC_API_KEY": "sk-ant-...", "OPENAI_API_KEY": "sk-..." }
+{ "ANTHROPIC_API_KEY": "sk-ant-...", "OPENAI_API_KEY": "sk-...", "GITHUB_TOKEN": "github_pat_..." }
 JSON
 chmod 600 secrets.local.json
 ```
@@ -72,7 +73,7 @@ pnpm test           # unit tests in every package
 pnpm test:docker    # builds, then runs the Docker integration and end-to-end tests
 ```
 
-The Docker tests are opt-in (`SB_DOCKER_TESTS=1`, set by `pnpm test:docker`) and skip if no Docker daemon is reachable. The end-to-end test runs `sb serve` with the fake provider, drives a session through the API, kills the control plane mid-tool-call, and checks the run resumes without duplicating the message. Both use `node:22-bookworm-slim` by default; override with `SB_DOCKER_TEST_IMAGE`.
+The Docker tests are opt-in (`SB_DOCKER_TESTS=1`, set by `pnpm test:docker`) and skip if no Docker daemon is reachable. The egress integration test runs a sandbox behind an in-process broker and fake HTTPS upstream, and checks injection, that no secret bytes are visible in the sandbox, denial and audit, no direct route, and no metadata endpoint. The end-to-end test runs `sb serve` with the fake provider, drives a session through the API, kills the control plane mid-tool-call, and checks the run resumes without duplicating the message. Both use `node:22-bookworm-slim` by default; override with `SB_DOCKER_TEST_IMAGE`.
 
 Local configuration and secrets belong in gitignored files (`sb.config.json`, `*.local.*`, `config.local.*`, `.env*`). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
