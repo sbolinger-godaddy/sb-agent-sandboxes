@@ -7,7 +7,7 @@ import { EventStreamCodec } from "@smithy/eventstream-codec";
 import { HttpRequest } from "@smithy/protocol-http";
 import { SignatureV4 } from "@smithy/signature-v4";
 import { fromUtf8, toUtf8 } from "@smithy/util-utf8";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderConfigSchema } from "../config.js";
 import { cachedCredentials } from "./aws-credentials.js";
 import { buildModels } from "./index.js";
@@ -220,6 +220,26 @@ describe("sigv4-gateway, format bedrock", () => {
     expect(seen[0]?.auth).toMatch(/Credential=AKIAGATEWAYEXAMPLE\/\d{8}\/us-east-1\/bedrock\//);
     expect(seen[0]?.token).toBe(credentials.sessionToken);
     expect(seen[0]?.verified).toBe(true);
+  });
+
+  it("refuses to run while ambient settings would bypass SigV4", async () => {
+    const models = buildModels(
+      [
+        gateway({
+          format: "bedrock",
+          baseUrl: "https://gateway.example.com",
+          models: [{ id: "m", contextWindow: 1000, maxTokens: 100, reasoning: false }],
+        }),
+      ],
+      { awsCredentials: () => async () => credentials },
+    );
+    vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "ambient-token");
+    try {
+      await expect(models.getAuth("gw")).rejects.toThrow(/unset AWS_BEARER_TOKEN_BEDROCK/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect((await models.getAuth("gw"))?.env?.AWS_ACCESS_KEY_ID).toBe(credentials.accessKeyId);
   });
 
   it("rejects a non-bedrock service name for the bedrock format", () => {

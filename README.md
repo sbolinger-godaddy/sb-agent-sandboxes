@@ -13,20 +13,25 @@ Roughly "Amp Orbs for one person, that you run yourself."
 | Path | What it is |
 |---|---|
 | `packages/protocol` | Guest <-> host message types (zod schemas) and the length-prefixed JSON framing used over vsock / Unix sockets. |
-| `packages/core` | Pluggable interfaces and their security contracts: `Sandbox` / `SandboxProvider`, `SecretBackend`, `EgressPolicy` (with the pure `decide()` function), `SandboxProfile`. Ships `EnvSecretBackend` and `FileSecretBackend` for local use. |
+| `packages/core` | Pluggable interfaces and their security contracts: `Sandbox` / `SandboxProvider`, `SecretBackend`, `EgressPolicy` (with the pure `decide()` function), `SandboxProfile`. Ships `EnvSecretBackend` and `FileSecretBackend` for local use and `AwsSecretsManagerSecretBackend` for AWS. |
 | `packages/guest-agent` | The small process that runs inside a sandbox, listens on a socket, and executes exec / file requests. Bundled to a single file for baking into images. |
 | `packages/egress-broker` | The egress broker: each sandbox's only way out. Enforces `EgressPolicy`, terminates TLS where a rule inspects requests, injects credentials, guards against DNS rebinding, audits every decision. Also the `sb-egress` CLI. See [docs/egress.md](docs/egress.md). |
 | `packages/sandbox-docker` | `SandboxProvider` backed by Docker, for local development. Not a security boundary. With egress on, each sandbox gets its own network whose only peer is a relay to the broker. |
 | `packages/sandbox-firecracker` | The production `SandboxProvider`: one jailed Firecracker microVM per sandbox, guest agent over vsock, one tap whose only reachable address is the sandbox's broker listener, real snapshot pause/resume. See [docs/firecracker.md](docs/firecracker.md). |
 | `images/` | Reproducible guest artifacts: pinned kernel, `base` and `browser` root filesystems, manifest. See [images/README.md](images/README.md). |
-| `packages/control-plane` | The long-running service: sessions, the durable agent loop (Pi Durable over SQLite), the sandbox `ExecutionEnv`, LLM providers, and the authenticated local API. See [docs/control-plane.md](docs/control-plane.md). |
-| `packages/cli` | `sb`, a small dev client for the local API. |
+| `packages/control-plane` | The long-running service: sessions (bound to the principal that created them), the durable agent loop (Pi Durable over SQLite), the sandbox `ExecutionEnv`, the idle scheduler, LLM providers (including the SigV4 gateway), and the authenticated API (token, SigV4 or mTLS). See [docs/control-plane.md](docs/control-plane.md) and [docs/auth.md](docs/auth.md). |
+| `packages/cli` | `sb`, a small client for the API (`--auth token\|sigv4\|mtls`). |
+| `infra/` | AWS CDK app: private VPC, the `.metal` sandbox host, Secrets Manager, buckets and log groups. Public shape; your values stay in a gitignored config. See [docs/aws.md](docs/aws.md). |
 
-Not built yet: AWS infrastructure (and with it the idle scheduler), desktop app.
+Not built yet: desktop app.
 
 ## Production substrate
 
-Sandboxes run as Firecracker microVMs on a Linux host with KVM (`sandbox.type: "firecracker"`): own kernel, no inbound network, the guest agent reachable only over vsock, and one route out to the egress broker. Idle sandboxes can be paused to a memory snapshot and resumed with processes intact. Host prerequisites, the networking model, the snapshot lifecycle and how CI runs real VMs are in [docs/firecracker.md](docs/firecracker.md); guest images are built by [`images/build.sh`](images/README.md).
+Sandboxes run as Firecracker microVMs on a Linux host with KVM (`sandbox.type: "firecracker"`): own kernel, no inbound network, the guest agent reachable only over vsock, and one route out to the egress broker. The idle scheduler pauses a sandbox after 10 minutes without activity (to a memory snapshot, processes intact; the next message resumes it) and deletes it after 7 days paused (the conversation stays). Host prerequisites, the networking model, the snapshot lifecycle and how CI runs real VMs are in [docs/firecracker.md](docs/firecracker.md); guest images are built by [`images/build.sh`](images/README.md).
+
+## On AWS
+
+`infra/` deploys one `.metal` sandbox host in a private VPC with no public IP and no inbound rule. Operators reach the API through an SSM port-forward and sign every request with their own AWS principal (`sb --auth sigv4`). Secrets live in Secrets Manager, created empty and filled by you. Walkthrough, costs and teardown: [docs/aws.md](docs/aws.md).
 
 ## Run it locally
 
@@ -77,6 +82,7 @@ pnpm lint           # biome
 pnpm typecheck
 pnpm test           # unit tests in every package
 pnpm test:docker    # builds, then runs the Docker integration and end-to-end tests
+pnpm --filter @sb-agent-sandboxes/infra synth    # cdk synth with the placeholder config (no AWS account needed)
 ```
 
 The Docker tests are opt-in (`SB_DOCKER_TESTS=1`, set by `pnpm test:docker`) and skip if no Docker daemon is reachable. The egress integration test runs a sandbox behind an in-process broker and fake HTTPS upstream, and checks injection, that no secret bytes are visible in the sandbox, denial and audit, no direct route, and no metadata endpoint. The end-to-end test runs `sb serve` with the fake provider, drives a session through the API, kills the control plane mid-tool-call, and checks the run resumes without duplicating the message. Both use `node:22-bookworm-slim` by default; override with `SB_DOCKER_TEST_IMAGE`.

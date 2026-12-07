@@ -3,7 +3,7 @@
 The control plane (`packages/control-plane`) is the one long-running service. It owns conversations, runs the agent loop, decides when sandboxes exist, runs the egress broker (see [egress.md](egress.md)), and serves an authenticated local API. The sandbox only executes tools: no LLM credentials, conversation history, or agent loop ever live inside it (PLAN.md, "Agent loop in the control plane, not the VM").
 
 ```
- sb / desktop app ──HTTP+WS, bearer token──► API server (127.0.0.1)
+ sb / desktop app ──HTTP+WS, token|SigV4|mTLS──► API server (127.0.0.1)
                                                  │
                                           SessionManager
                                                  │
@@ -23,16 +23,20 @@ The control plane (`packages/control-plane`) is the one long-running service. It
 | `sessions/manager.ts` | `SessionManager`: create / list / get / send / answer / archive. Opens the Pi Durable `Harness` on SQLite and calls `resume()`. |
 | `sessions/sandboxes.ts` | `SandboxPool`: lazily creates, reattaches or recreates each session's sandbox. |
 | `sessions/store.ts` | The session index, a Pi Durable session document (`sb.sessions`). |
+| `sessions/idle.ts` | The idle scheduler: pause idle sandboxes, delete long-paused ones. |
+| `auth/` | `SigV4Authenticator` and its client, `MtlsAuthenticator`, the principal allowlist ([auth.md](auth.md)). |
 | `sandbox/guest-channel.ts` | Host side of the guest protocol: validation, request correlation, reconnects. |
 | `sandbox/execution-env.ts` | Pi Durable's `ExecutionEnv` on top of the guest channel. |
 | `agent/extension.ts` | The `ask_user` tool and the sandbox system prompt section. |
-| `providers/` | Builds pi-ai `Models` from config; extension point for new provider types. |
+| `providers/` | Builds pi-ai `Models` from config, including the `sigv4-gateway` provider; extension point for new provider types. |
 | `api/` | HTTP + WebSocket server, the `Authenticator` interface, event translation. |
 | `config.ts` | The zod schema for `sb.config.json`. |
 
 ## Sessions and sandboxes
 
-A **session** is one Pi Durable conversation plus zero or one sandbox. The session id is the conversation id. The session record (profile, created time, archived flag, sandbox binding) is a Pi Durable document stored in the same SQLite file and written in the same atomic commits as the conversation, so the two cannot disagree after a crash.
+A **session** is one Pi Durable conversation plus zero or one sandbox. The session id is the conversation id. The session record (profile, owner, created time, archived flag, sandbox binding, and the idle scheduler's `activeAt` / `pausedAt`) is a Pi Durable document stored in the same SQLite file and written in the same atomic commits as the conversation, so the two cannot disagree after a crash.
+
+Every session is **bound to the principal that created it** (`owner` = `Principal.id`). Listing returns only the caller's sessions, and every other operation on another principal's session answers `404 not_found`, the same as for an unknown id. Sessions created before this existed belong to `operator`, the token principal.
 
 Lifecycle, following PLAN.md "Lifecycle":
 
@@ -44,7 +48,19 @@ Lifecycle, following PLAN.md "Lifecycle":
    - sandbox gone or not running: destroy what is left, create a fresh sandbox, and in the same commit as the new binding admit a note into the conversation telling the agent its working copy was recreated (lifecycle step 5). The API emits `sandbox.recreated`.
 5. **Archive.** `POST /v1/sessions/:id/archive` aborts any run, destroys the sandbox, clears the binding and marks the session archived. The transcript stays; archived sessions refuse new messages.
 
-Idle snapshotting (lifecycle step 3) needs `pauseResume`. The Firecracker substrate has it ([firecracker.md](firecracker.md#snapshot-lifecycle)); Docker does not. Deciding *when* to pause an idle sandbox and when to delete a paused one is the scheduler's job, which arrives with the AWS slice; the control plane does not pause sandboxes on its own yet.
+### Idle scheduler
+
+PLAN.md lifecycle steps 3 to 5, in `sessions/idle.ts`, started by `sb serve` (config `idle`):
+
+| When | What |
+|---|---|
+| No agent activity and no user input for `idle.timeoutSeconds` (default 600; a profile's `idleTimeoutSeconds` overrides it) | `pause()` the sandbox, on substrates with `pauseResume` (Firecracker). On Docker, nothing. |
+| The next tool call needs the sandbox | `resume()`: processes, files and dev servers intact. |
+| Paused for `idle.deleteAfterSeconds` (default 7 days) | `destroy()` it, which frees the snapshot, the root filesystem and the Firecracker address slot, and clear the binding. The conversation stays. The next tool call creates a fresh sandbox and tells the agent its working copy was recreated, exactly as for a vanished sandbox. |
+
+"Activity" is user input (a message or an answer) or a run in progress. A run parked on `ask_user` is waiting for the operator, so it counts as idle: its sandbox can be paused, and the question survives because it lives in the conversation, not the VM.
+
+**Durable.** The scheduler keeps no timers of its own. Every `checkIntervalSeconds` (default 30) it derives what is due from `activeAt` and `pausedAt` in the session record, which are committed with the session. A control plane restart therefore neither resets nor skips a deadline: a sandbox idle for 6 minutes before a restart is paused 4 minutes after it, and one paused for 6 days is deleted a day later. Pausing, resuming, deleting and creating a session's sandbox are serialized per session, and the idle check is repeated under that lock. A message that arrives while a pause is in progress waits for the pause and then resumes the sandbox.
 
 ### Crash recovery and duplicates
 
@@ -78,15 +94,41 @@ It passes Pi Durable's ExecutionEnv conformance suite against the real guest age
 | `fake` | Deterministic scripted turns, for tests and demos. A run picks the first script whose `match` occurs in the latest user message, then the turn at "assistant messages since that user message", so a request retried after a crash gets the same turn. |
 | `anthropic` | pi-ai's Anthropic catalog and API. |
 | `openai-compatible` | pi-ai's chat-completions API against any `baseUrl` (OpenAI, vLLM, Ollama, a proxy), with explicitly listed models. |
-| `sigv4-gateway` | **Reserved.** Accepted by the schema; building it throws `UnsupportedError`. See `providers/sigv4.ts` for the intended design. |
+| `sigv4-gateway` | An LLM gateway authenticated by AWS principal: a thin SigV4 auth layer over a wire format pi-ai already speaks (below). |
 
 Keys are never in the config. A provider names `apiKeySecret`, which is resolved through the configured `SecretBackend` (`file` or `env`) on every request, used for the outbound request only, and never logged, stored in a conversation, or sent to a sandbox. Ambient variables such as `OPENAI_API_KEY` are not consulted.
 
 To add a provider type: add a variant to `ProviderConfigSchema` and a case in `buildProvider()` returning a pi-ai `Provider` (usually via `createProvider()`). Nothing else changes.
 
+### The SigV4 gateway
+
+PLAN.md's enterprise gateway authenticates callers by AWS principal. The control plane signs with its own credentials from the AWS default chain (on the host, the instance role), optionally after `sts:AssumeRole` into `assumeRoleArn`. The credentials are cached until five minutes before they expire. The gateway's wire format is config:
+
+```json
+{
+  "id": "gateway",
+  "type": "sigv4-gateway",
+  "format": "openai-compatible",
+  "baseUrl": "https://llm-gateway.example.com/v1",
+  "region": "us-east-1",
+  "service": "execute-api",
+  "assumeRoleArn": "arn:aws:iam::<account>:role/<gateway-caller>",
+  "models": [{ "id": "<model>", "contextWindow": 200000, "maxTokens": 16384 }]
+}
+```
+
+| `format` | How | Signed as |
+|---|---|---|
+| `openai-compatible` | pi-ai's chat-completions API, with a `fetch` that SigV4-signs every request (headers, query and body). It removes the placeholder `Authorization` pi-ai's OpenAI client sets, and refuses to sign for any origin but `baseUrl`'s. | `service` (default `execute-api`, for API Gateway with IAM auth) |
+| `bedrock` | pi-ai's Bedrock ConverseStream API (the AWS SDK's Bedrock runtime client) pointed at `baseUrl` (Bedrock itself or a Bedrock-compatible gateway), with our credentials and region per request. `forceHttp1: true` for gateways without HTTP/2. | `bedrock` (the SDK's) |
+
+Both formats are tested against local mock gateways that re-verify the signature. Credentials are used only in the control plane, only for requests to `baseUrl`, and never logged. A sandbox has no route to the gateway at all. `AWS_BEARER_TOKEN_BEDROCK` or `AWS_BEDROCK_SKIP_AUTH` in the environment would make pi-ai's Bedrock client skip SigV4, so the provider refuses to run while either is set.
+
+**Adding a third format**: add it to the `format` enum in `SigV4GatewayProviderSchema` and `SIGV4_GATEWAY_FORMATS`, and add a case in `formatApi()` in `providers/sigv4.ts`. The case returns the pi-ai `ProviderStreams` for the wire format and how credentials reach it: `sigv4Fetch()` for any HTTP+JSON API whose pi-ai implementation takes a custom `fetch` (Anthropic Messages, OpenAI Responses), or request `env` credentials for AWS SDK clients. A gateway with a wire format pi-ai does not speak needs its own `ProviderStreams` adapter, written the same way as pi-ai's.
+
 ## Local API
 
-HTTP and WebSocket on `127.0.0.1` (or `::1`), port from config (default 7878). JSON bodies (`content-type: application/json`, at most 2 MiB). Every request, including the WebSocket upgrade, needs `Authorization: Bearer <token>`.
+HTTP and WebSocket on `127.0.0.1` (or `::1`), port from config (default 7878). With `api.auth.type: "mtls"` it is HTTPS. JSON bodies (`content-type: application/json`, at most 2 MiB). Every request, including the WebSocket upgrade, is authenticated: `Authorization: Bearer <token>`, `Authorization: SB-STS-V1 …`, or a client certificate ([auth.md](auth.md)). On AWS, clients reach the loopback API through an SSM port-forward ([aws.md](aws.md)).
 
 | Method and path | Body | Response |
 |---|---|---|
@@ -107,7 +149,7 @@ type SessionSummary = {
 };
 ```
 
-Errors are `{error: {code, message}}`. Status codes: `400` (invalid body, unknown profile), `401` (authentication), `403` (browser origin), `404` (unknown session or route), `409` (archived session, or no open question), `413`, `415`, `500`.
+Errors are `{error: {code, message}}`. Status codes: `400` (invalid body, unknown profile), `401` (authentication), `403` (browser origin), `404` (unknown session, another principal's session, or unknown route), `409` (archived session, or no open question), `413`, `415`, `500`.
 
 ### Events
 
@@ -142,7 +184,11 @@ interface Authenticator {
 }
 ```
 
-The server calls it for every HTTP request and WebSocket upgrade before routing or reading the body. `undefined` means `401`. This slice ships `BearerTokenAuthenticator`: one operator token, 32 random bytes generated on first start and written to `<stateDir>/api-token` with mode 0600, compared in constant time. The token file is refused if group or others can read it.
+The server calls it for every HTTP request and WebSocket upgrade before routing or reading the body. `undefined` means `401`. `api.auth` picks one of three ([auth.md](auth.md) has the design and threat model):
+
+- `token` (default): `BearerTokenAuthenticator`, one operator token, 32 random bytes generated on first start and written to `<stateDir>/api-token` with mode 0600, compared in constant time. The token file is refused if group or others can read it.
+- `sigv4`: `SigV4Authenticator`, whitelisted AWS principals proven by a presigned `sts:GetCallerIdentity` (60 s expiry, single use, bound to the request's method and path).
+- `mtls`: `MtlsAuthenticator`, HTTPS with a required client certificate pinned by SHA-256 fingerprint.
 
 Other properties of the API:
 
@@ -150,7 +196,7 @@ Other properties of the API:
 - There is no CORS. No `Access-Control-*` headers are sent, and any request with an `Origin` header is refused (`403`). A web page in the operator's browser cannot use the API even if it learned the token.
 - Each request is logged as one JSON line with route, status, duration and session id. Bodies, message text, tool output and tokens are never logged.
 
-**Extension point.** PLAN.md calls for whitelisted mTLS client certificates or SigV4-signed AWS principals. Each is a new `Authenticator`: for mTLS, an HTTPS server with `requestCert` and a check of `request.socket.getPeerCertificate()` against an allowlist; for SigV4, a check of the request signature against whitelisted IAM principals. `Principal.id` is there so sessions can later be bound to the identity that created them ("Sessions are bound to the identity that created them"). With a single operator token, every authenticated caller is the same principal, so this slice does not bind sessions yet.
+Sessions are bound to `Principal.id` (above). `sb` picks the client side with `--auth token|sigv4|mtls` (default: the config's `api.auth.type`). With `--url` and `--auth sigv4|mtls` it needs no local config file.
 
 ## Configuration
 
@@ -159,12 +205,13 @@ Other properties of the API:
 | Key | Meaning |
 |---|---|
 | `stateDir` | SQLite store, API token, Docker sandbox socket directories, and (by default) the egress broker's CA and audit log under `egress/`. |
-| `api` | `{host: "127.0.0.1" \| "::1", port}`. |
+| `api` | `{host: "127.0.0.1" \| "::1", port, auth}`. `auth` is `{type: "token"}` (default), `{type: "sigv4", region, allow, audience?, stsEndpoint?, maxClockSkewSeconds?}` or `{type: "mtls", certPath, keyPath, clientCaPath?, allow}` ([auth.md](auth.md)). |
 | `sandbox` | `{type: "docker", network?, connectMode?}`, or `{type: "firecracker", kernelPath, images, uid, gid, ...}` (see [firecracker.md](firecracker.md#host-prerequisites)). |
-| `secrets` | `{type: "file", path}` or `{type: "env", prefix}`. Required if any provider names an `apiKeySecret` or any egress policy injects a credential. |
+| `secrets` | `{type: "file", path}`, `{type: "env", prefix}`, or `{type: "aws-secrets-manager", prefix, region?, cacheTtlMs?}` (secret `NAME` is `<prefix>/NAME`; values cached in memory for 60 s by default and zeroed on expiry). Required if any provider names an `apiKeySecret` or any egress policy injects a credential. |
 | `profiles` | `SandboxProfile[]` from `@sb-agent-sandboxes/core`. |
 | `egressPolicies` | `EgressPolicy[]`. Every profile references one; the egress broker enforces it. See [egress.md](egress.md). |
 | `egress` | `{enabled?, stateDir?, listen?, relayImage?, uplinkNetwork?, secretCacheMs?, audit?: {stderr, file}}`. `sb serve` starts the broker in-process. With `enabled: false` sandboxes get no network at all. |
 | `providers` | LLM providers (above). |
 | `defaultModel` | `{provider, model}` for new sessions. |
 | `workdir` | The agent's working directory in the sandbox (default `/workspace`). |
+| `idle` | `{enabled, timeoutSeconds, deleteAfterSeconds, checkIntervalSeconds}`, default on, 600 s, 7 days, 30 s ([Idle scheduler](#idle-scheduler)). |
