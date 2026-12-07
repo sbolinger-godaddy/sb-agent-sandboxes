@@ -115,7 +115,7 @@ export class EgressBroker implements EgressGateway {
     const policy = this.policies.get(policyName);
     if (!policy) throw new Error(`unknown egress policy ${policyName}`);
     await this.detach(sandboxId);
-    const token = (options.requireToken ?? true) ? (options.token ?? newToken()) : undefined;
+    const token = (options.requireToken ?? true) ? newToken() : undefined;
     const proxy = new SandboxProxy({
       sandboxId,
       policy,

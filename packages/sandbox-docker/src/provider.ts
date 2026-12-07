@@ -7,11 +7,14 @@
  * practical:
  *
  * - no published ports: nothing outside Docker can connect in;
- * - a dedicated bridge network per provider, created `--internal` by
- *   default so containers have no route out at all (once the egress broker
- *   exists, it will be the network's only way out);
- * - no environment variables or secrets passed in; `no-new-privileges`,
- *   `NET_RAW` dropped, CPU/memory/pids limits from the profile;
+ * - without `egress`: a shared bridge network created `--internal` by
+ *   default, so containers have no route out at all;
+ * - with `egress`: a network per sandbox (internal, no host address) whose
+ *   only other member is a relay to the sandbox's own egress broker
+ *   listener, so the broker is the sandbox's only way out (`egress.ts`);
+ * - no environment variables or secrets passed in, except the public proxy
+ *   and CA settings (`sandboxProxyEnv()`); `no-new-privileges`, `NET_RAW`
+ *   dropped, CPU/memory/pids limits from the profile;
  * - the guest agent is reached over a Unix socket on a bind-mounted host
  *   directory (standing in for vsock), never over the network.
  *
@@ -22,12 +25,13 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { access, chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect as connectSocket } from "node:net";
-import { tmpdir } from "node:os";
+import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
+import { rootCertificates } from "node:tls";
 import {
   type Sandbox,
   type SandboxCapabilities,
@@ -45,6 +49,17 @@ import {
   stateFromDocker,
 } from "./container.js";
 import { type DockerCli, DockerCliError, dockerCli } from "./docker-cli.js";
+import {
+  type DockerEgressOptions,
+  INSTALL_SYSTEM_TRUST,
+  RELAY_ALIAS,
+  relayContainerName,
+  relayRunArgs,
+  relayScriptPath,
+  sandboxNetworkCreateArgs,
+  sandboxNetworkName,
+  sandboxProxyEnv,
+} from "./egress.js";
 
 /**
  * How the host reaches the guest agent's socket.
@@ -74,9 +89,18 @@ export interface DockerSandboxProviderOptions {
   readyTimeoutMs?: number;
   pidsLimit?: number;
   docker?: DockerCli;
+  /**
+   * Route the sandbox's traffic through an egress broker, which enforces the
+   * profile's `egressPolicy`. Without it, sandboxes have no network at all.
+   */
+  egress?: DockerEgressOptions;
 }
 
 const PROVIDER_NAME = "docker";
+const DEFAULT_UPLINK = "sb-egress-uplink";
+const DEFAULT_RELAY_IMAGE = "node:22-bookworm-slim";
+/** Where Debian/Ubuntu/Alpine images keep the system roots; read from the profile image. */
+const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 /** Ids this provider generates; anything else is not one of its containers. */
 const SANDBOX_ID = /^sb-[0-9a-f]{12}$/;
 
@@ -88,6 +112,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   private readonly network: string;
   private readonly connectMode: Exclude<ConnectMode, "auto">;
   private networkReady: Promise<void> | undefined;
+  private uplinkReady: Promise<void> | undefined;
   private stateDir: Promise<string> | undefined;
 
   constructor(private readonly options: DockerSandboxProviderOptions = {}) {
@@ -103,34 +128,178 @@ export class DockerSandboxProvider implements SandboxProvider {
     await access(agentBundlePath).catch(() => {
       throw new Error(`guest agent bundle not found at ${agentBundlePath}; ${BUILD_HINT}`);
     });
-    await this.ensureNetwork();
+    if (!this.options.egress) await this.ensureNetwork();
 
     const id = `sb-${randomBytes(6).toString("hex")}`;
-    const hostSocketDir = join(await this.ensureStateDir(), id);
+    const stateDir = await this.ensureStateDir();
+    const hostSocketDir = join(stateDir, id);
     await mkdir(hostSocketDir, { mode: 0o700 });
     // The container's agent (often root, or an image-defined user) must be
     // able to create the socket here; the parent stateDir (0700) is what
     // keeps other host users out.
     await chmod(hostSocketDir, 0o777);
 
-    const args = buildRunArgs({
-      containerName: id,
-      sandboxId: id,
+    const sandbox = new DockerSandbox(
+      id,
       profile,
-      network: this.network,
+      this.docker,
       hostSocketDir,
-      agentBundlePath,
-      pidsLimit: this.options.pidsLimit ?? 1024,
-    });
-    const sandbox = new DockerSandbox(id, profile, this.docker, hostSocketDir, this.connectMode);
+      this.connectMode,
+      this.options.egress,
+    );
     try {
-      await this.docker.run(args);
+      const egress = this.options.egress
+        ? await this.prepareEgress(id, profile, stateDir)
+        : undefined;
+      await this.docker.run(
+        buildRunArgs({
+          containerName: id,
+          sandboxId: id,
+          profile,
+          network: egress ? sandboxNetworkName(id) : this.network,
+          hostSocketDir,
+          agentBundlePath,
+          pidsLimit: this.options.pidsLimit ?? 1024,
+          ...(egress ? { egress } : {}),
+        }),
+      );
       await sandbox.waitUntilReady(this.options.readyTimeoutMs ?? 30_000);
+      if (egress) await sandbox.installSystemTrust();
     } catch (error) {
       await sandbox.destroy().catch(() => {});
       throw error;
     }
     return sandbox;
+  }
+
+  /**
+   * Creates the sandbox's network, attaches it to the broker and starts its
+   * relay. Returns what the sandbox container needs: the proxy environment
+   * and the directory holding the CA files.
+   */
+  private async prepareEgress(
+    id: string,
+    profile: SandboxProfile,
+    stateDir: string,
+  ): Promise<{ env: Record<string, string>; caDir: string }> {
+    const egress = this.options.egress as DockerEgressOptions;
+    const uplink = egress.uplinkNetwork ?? DEFAULT_UPLINK;
+    await this.ensureUplink(uplink);
+    await this.docker.run(sandboxNetworkCreateArgs(id));
+    const subnet = await this.networkSubnet(sandboxNetworkName(id));
+
+    await this.startRelay(id, profile, uplink, subnet);
+
+    // CA files, readable by any uid in the sandbox, mounted read-only.
+    const caDir = join(stateDir, `${id}-egress`);
+    await mkdir(caDir, { mode: 0o755 });
+    await chmod(caDir, 0o755);
+    const ca = egress.gateway.caCertificatePem;
+    const roots = await this.imageRoots(profile.image);
+    await writeFile(join(caDir, "ca.pem"), ca, { mode: 0o644 });
+    await writeFile(join(caDir, "ca-bundle.pem"), `${roots}\n${ca}`, { mode: 0o644 });
+    return { env: sandboxProxyEnv(), caDir };
+  }
+
+  /**
+   * Linux: the uplink bridge's gateway address, which only containers on
+   * that bridge route to. Docker Desktop: host loopback, which Desktop
+   * exposes to containers as `host.docker.internal`.
+   */
+  private async defaultListen(
+    uplink: string,
+  ): Promise<{ host: string; hostFromContainers: string }> {
+    if (platform() !== "linux") {
+      return { host: "127.0.0.1", hostFromContainers: "host.docker.internal" };
+    }
+    const out = await this.docker.run([
+      "network",
+      "inspect",
+      "--format",
+      "{{range .IPAM.Config}}{{.Gateway}} {{end}}",
+      uplink,
+    ]);
+    const gateway = out
+      .trim()
+      .split(/\s+/)
+      .find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a));
+    if (!gateway) throw new Error(`network ${uplink} has no IPv4 gateway`);
+    return { host: gateway, hostFromContainers: gateway };
+  }
+
+  /**
+   * The profile image's own root bundle, so opaque tunnels (which present
+   * the real server's certificate) still verify. Falls back to the Mozilla
+   * roots bundled with Node when the image has none.
+   */
+  private async imageRoots(image: string): Promise<string> {
+    try {
+      const roots = await this.docker.run([
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--entrypoint",
+        "cat",
+        image,
+        SYSTEM_BUNDLE,
+      ]);
+      if (roots.includes("BEGIN CERTIFICATE")) return roots;
+    } catch {
+      // No bundle at the usual path.
+    }
+    return rootCertificates.join("\n");
+  }
+
+  private async networkSubnet(network: string): Promise<string> {
+    const out = await this.docker.run([
+      "network",
+      "inspect",
+      "--format",
+      "{{range .IPAM.Config}}{{.Subnet}} {{end}}",
+      network,
+    ]);
+    const subnet = out
+      .trim()
+      .split(/\s+/)
+      .find((s) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(s));
+    if (!subnet) throw new Error(`network ${network} has no IPv4 subnet`);
+    return subnet;
+  }
+
+  private ensureUplink(name: string): Promise<void> {
+    this.uplinkReady ??= this.createNetworkIfMissing(name, [
+      "--opt",
+      "com.docker.network.bridge.enable_icc=false",
+    ]);
+    this.uplinkReady.catch(() => {
+      this.uplinkReady = undefined;
+    });
+    return this.uplinkReady;
+  }
+
+  private async createNetworkIfMissing(name: string, options: string[]): Promise<void> {
+    try {
+      await this.docker.run(["network", "inspect", name]);
+      return;
+    } catch (error) {
+      if (!(error instanceof DockerCliError && error.isNotFound)) throw error;
+    }
+    try {
+      await this.docker.run([
+        "network",
+        "create",
+        "--driver",
+        "bridge",
+        ...options,
+        "--label",
+        `${LABEL}.managed=true`,
+        name,
+      ]);
+    } catch (error) {
+      // Lost a race with another provider instance creating it.
+      if (!(error instanceof DockerCliError && /already exists/i.test(error.stderr))) throw error;
+    }
   }
 
   /**
@@ -158,7 +327,64 @@ export class DockerSandboxProvider implements SandboxProvider {
     }
     if (labels?.[`${LABEL}.sandbox-id`] !== id) return undefined;
     const hostSocketDir = join(await this.ensureStateDir(), id);
-    return new DockerSandbox(id, profile, this.docker, hostSocketDir, this.connectMode);
+    const sandbox = new DockerSandbox(
+      id,
+      profile,
+      this.docker,
+      hostSocketDir,
+      this.connectMode,
+      this.options.egress,
+    );
+    // A restarted broker has no listener for this sandbox and the old relay
+    // holds a dead token, so egress is rebuilt: new listener, new relay.
+    if (this.options.egress) await this.reattachEgress(sandbox, profile);
+    return sandbox;
+  }
+
+  private async reattachEgress(sandbox: DockerSandbox, profile: SandboxProfile): Promise<void> {
+    const egress = this.options.egress as DockerEgressOptions;
+    const uplink = egress.uplinkNetwork ?? DEFAULT_UPLINK;
+    await removeContainer(this.docker, relayContainerName(sandbox.id));
+    await this.ensureUplink(uplink);
+    const subnet = await this.networkSubnet(sandboxNetworkName(sandbox.id));
+    await this.startRelay(sandbox.id, profile, uplink, subnet);
+  }
+
+  /**
+   * Attaches the sandbox to the broker (a fresh listener and token) and
+   * starts its relay: on the uplink first, then joined to the sandbox
+   * network as `sb-egress`.
+   */
+  private async startRelay(
+    id: string,
+    profile: SandboxProfile,
+    uplink: string,
+    sandboxSubnet: string,
+  ): Promise<void> {
+    const egress = this.options.egress as DockerEgressOptions;
+    const listen = egress.listen ?? (await this.defaultListen(uplink));
+    const attachment = await egress.gateway.attach(id, profile.egressPolicy, { host: listen.host });
+    if (!attachment.token) throw new Error("the egress broker must require a relay token");
+    await this.docker.run(
+      relayRunArgs({
+        sandboxId: id,
+        image: egress.relayImage ?? DEFAULT_RELAY_IMAGE,
+        uplinkNetwork: uplink,
+        sandboxSubnet,
+        brokerHost: listen.hostFromContainers,
+        brokerPort: attachment.port,
+        token: attachment.token,
+        relayScriptPath: relayScriptPath(),
+      }),
+    );
+    await this.docker.run([
+      "network",
+      "connect",
+      "--alias",
+      RELAY_ALIAS,
+      sandboxNetworkName(id),
+      relayContainerName(id),
+    ]);
   }
 
   private ensureStateDir(): Promise<string> {
@@ -172,33 +398,13 @@ export class DockerSandboxProvider implements SandboxProvider {
   }
 
   private ensureNetwork(): Promise<void> {
-    this.networkReady ??= (async () => {
-      try {
-        await this.docker.run(["network", "inspect", this.network]);
-        return;
-      } catch (error) {
-        if (!(error instanceof DockerCliError && error.isNotFound)) throw error;
-      }
-      const internal = this.options.internalNetwork ?? true;
-      try {
-        await this.docker.run([
-          "network",
-          "create",
-          "--driver",
-          "bridge",
-          ...(internal ? ["--internal"] : []),
-          // Containers on this network cannot talk to each other.
-          "--opt",
-          "com.docker.network.bridge.enable_icc=false",
-          "--label",
-          `${LABEL}.managed=true`,
-          this.network,
-        ]);
-      } catch (error) {
-        // Lost a race with another provider instance creating it.
-        if (!(error instanceof DockerCliError && /already exists/i.test(error.stderr))) throw error;
-      }
-    })();
+    const internal = this.options.internalNetwork ?? true;
+    this.networkReady ??= this.createNetworkIfMissing(this.network, [
+      ...(internal ? ["--internal"] : []),
+      // Containers on this network cannot talk to each other.
+      "--opt",
+      "com.docker.network.bridge.enable_icc=false",
+    ]);
     this.networkReady.catch(() => {
       this.networkReady = undefined;
     });
@@ -215,6 +421,7 @@ class DockerSandbox implements Sandbox {
     private readonly docker: DockerCli,
     private readonly hostSocketDir: string,
     private readonly connectMode: "socket" | "exec",
+    private readonly egress: DockerEgressOptions | undefined,
   ) {}
 
   async connect(): Promise<Duplex> {
@@ -240,13 +447,24 @@ class DockerSandbox implements Sandbox {
   }
 
   async destroy(): Promise<void> {
-    try {
-      await this.docker.run(["rm", "--force", "--volumes", this.id]);
-    } catch (error) {
-      if (!(error instanceof DockerCliError && error.isNotFound)) throw error;
+    await removeContainer(this.docker, this.id);
+    if (this.egress) {
+      await removeContainer(this.docker, relayContainerName(this.id));
+      try {
+        await this.docker.run(["network", "rm", sandboxNetworkName(this.id)]);
+      } catch (error) {
+        if (!(error instanceof DockerCliError && error.isNotFound)) throw error;
+      }
+      await this.egress.gateway.detach(this.id);
+      await rm(`${this.hostSocketDir}-egress`, { recursive: true, force: true });
     }
     await rm(this.hostSocketDir, { recursive: true, force: true });
     this.destroyed = true;
+  }
+
+  /** Adds the broker CA to the image's system trust store, where the image supports it. */
+  async installSystemTrust(): Promise<void> {
+    await this.docker.run(["exec", "--user", "0", this.id, ...INSTALL_SYSTEM_TRUST]);
   }
 
   async status(): Promise<SandboxStatus> {
@@ -339,6 +557,14 @@ class DockerSandbox implements Sandbox {
       child.once("error", reject);
     });
     return stream;
+  }
+}
+
+async function removeContainer(docker: DockerCli, name: string): Promise<void> {
+  try {
+    await docker.run(["rm", "--force", "--volumes", name]);
+  } catch (error) {
+    if (!(error instanceof DockerCliError && error.isNotFound)) throw error;
   }
 }
 

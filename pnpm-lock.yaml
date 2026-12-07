@@ -125,6 +125,10 @@ importers:
       '@sb-agent-sandboxes/protocol':
         specifier: workspace:*
         version: link:../protocol
+    devDependencies:
+      '@sb-agent-sandboxes/egress-broker':
+        specifier: workspace:*
+        version: link:../egress-broker
 
 packages:
 
