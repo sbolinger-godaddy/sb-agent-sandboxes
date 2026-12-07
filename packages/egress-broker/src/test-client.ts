@@ -104,7 +104,12 @@ export async function httpsViaConnect(
     socket.destroy();
     return { connect: connectReply, raw: head };
   }
-  const tls = tlsConnect({ socket, servername: input.servername, ca: input.ca });
+  // An empty servername sends no SNI, as clients do for IP literals.
+  const tls = tlsConnect({
+    socket,
+    ...(input.servername ? { servername: input.servername } : {}),
+    ca: input.ca,
+  });
   const chunks: Buffer[] = [];
   let tlsError: string | undefined;
   const done = new Promise<void>((resolve) => {

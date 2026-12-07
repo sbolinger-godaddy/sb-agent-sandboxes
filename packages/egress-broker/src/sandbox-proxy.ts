@@ -6,8 +6,9 @@
  *
  * - Plain HTTP (absolute-form request target): `decide()` with method and
  *   path, then forwarded. Never carries credentials.
- * - `CONNECT host:port`: `decideConnect()`. `tunnel` relays bytes opaquely
- *   with no TLS termination. `inspect` terminates TLS with a leaf from the
+ * - `CONNECT host:port`: `decideConnect()`. `tunnel` checks that the TLS
+ *   ClientHello names the same host, then relays bytes opaquely with no TLS
+ *   termination. `inspect` terminates TLS with a leaf from the
  *   broker CA, then runs `decide()` on every request in the tunnel, injects
  *   the credential when the matching rule says so, and forwards each request
  *   over a fresh, verified TLS connection.
@@ -26,7 +27,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { createServer, type Server, type Socket } from "node:net";
+import { createServer, isIP, type Server, type Socket } from "node:net";
 import { pipeline } from "node:stream";
 import { TLSSocket } from "node:tls";
 import {
@@ -34,11 +35,13 @@ import {
   decideConnect,
   type EgressDecision,
   type EgressPolicy,
+  normalizeEgressHost,
   renderCredential,
 } from "@sb-agent-sandboxes/core";
 import type { addressGuard } from "./address-guard.js";
 import { type AuditRecord, type AuditSink, auditPath } from "./audit.js";
 import type { CertificateAuthority } from "./ca.js";
+import { MAX_FIRST_RECORD, parseClientHello } from "./client-hello.js";
 import { requestHeadersForUpstream, responseHeadersForSandbox } from "./headers.js";
 import type { BrokerLimits } from "./limits.js";
 import { readPreamble } from "./preamble.js";
@@ -252,9 +255,50 @@ export class SandboxProxy {
     this.inner.emit("connection", tls);
   }
 
+  /**
+   * Relays an allowed tunnel opaquely. The broker first reads the sandbox's
+   * TLS ClientHello and checks its server name against the CONNECT host
+   * (see `client-hello.ts`); only then does it dial upstream and relay the
+   * rest without looking at it.
+   */
   private opaqueTunnel(
     socket: Socket,
     head: Buffer,
+    address: string,
+    authority: Authority,
+    audit: Omit<AuditRecord, "time" | "sandboxId" | "decision" | "injected">,
+  ): void {
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    let hello = head;
+    const onData = (chunk: Buffer) => {
+      hello = Buffer.concat([hello, chunk]);
+      check();
+    };
+    const check = () => {
+      const parsed = parseClientHello(hello);
+      if (parsed.status === "incomplete" && hello.length < MAX_FIRST_RECORD) return;
+      socket.off("data", onData);
+      const reason =
+        parsed.status !== "ok"
+          ? "tunnel must start with a TLS ClientHello"
+          : !serverNameMatches(parsed.serverName, authority.host)
+            ? "TLS server name does not match the tunnel"
+            : undefined;
+      if (reason) {
+        this.record(audit, deny(reason), false);
+        socket.destroy();
+        return;
+      }
+      socket.pause();
+      this.relay(socket, hello, address, authority, audit);
+    };
+    socket.on("data", onData);
+    if (head.length > 0) check();
+  }
+
+  private relay(
+    socket: Socket,
+    hello: Buffer,
     address: string,
     authority: Authority,
     audit: Omit<AuditRecord, "time" | "sandboxId" | "decision" | "injected">,
@@ -263,20 +307,23 @@ export class SandboxProxy {
     upstream.setTimeout(this.o.limits.upstreamIdleTimeoutMs, () =>
       upstream.destroy(Object.assign(new Error("timeout"), { code: "SB_UPSTREAM_TIMEOUT" })),
     );
+    let connected = false;
     upstream.once("connect", () => {
+      connected = true;
       upstream.setTimeout(this.o.limits.tunnelIdleTimeoutMs);
-      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      if (head.length > 0) upstream.write(head);
+      upstream.write(hello);
       pipeline(socket, upstream, socket, () => {
         socket.destroy();
         upstream.destroy();
       });
+      socket.resume();
     });
     upstream.once("error", (error: NodeJS.ErrnoException) => {
-      if (socket.destroyed || upstream.readyState === "open") return;
-      const reason = describeUpstreamError(error);
-      this.record(audit, { action: "error", reason }, false);
-      refuseRaw(socket, 502, reason);
+      if (connected) return;
+      // The 200 has been sent, so the sandbox sees a closed connection; the
+      // reason goes to the audit log.
+      this.record(audit, { action: "error", reason: describeUpstreamError(error) }, false);
+      socket.destroy();
     });
   }
 
@@ -440,6 +487,12 @@ export class SandboxProxy {
       ...(redacted ? { redacted } : {}),
     });
   }
+}
+
+/** SNI must name the CONNECT host; it is absent (RFC 6066) when that host is an IP literal. */
+function serverNameMatches(serverName: string | undefined, host: string): boolean {
+  if (isIP(host) !== 0) return serverName === undefined;
+  return serverName !== undefined && normalizeEgressHost(serverName) === host;
 }
 
 function deny(reason: string): EgressDecision {

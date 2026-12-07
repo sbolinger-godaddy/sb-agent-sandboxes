@@ -262,6 +262,33 @@ describe("EgressBroker", () => {
       expect(audit.at(-1)).not.toHaveProperty("method");
     });
 
+    it("refuses a ClientHello naming a different host (domain fronting)", async () => {
+      const result = await httpsViaConnect(sandbox, {
+        authority: "registry.example.test:443",
+        servername: "evil.example.com",
+        ca: upstream.caPem,
+        request: "GET / HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n",
+      });
+      expect(result.connect.status).toBe(200);
+      expect(result.response).toBeUndefined();
+      expect(upstream.received).toHaveLength(0);
+      expect(dialed).toHaveLength(0);
+      expect(audit.at(-1)).toMatchObject({
+        decision: "deny",
+        reason: "TLS server name does not match the tunnel",
+      });
+    });
+
+    it("refuses an opaque tunnel that does not start with TLS", async () => {
+      const result = await rawExchange(
+        sandbox,
+        "CONNECT registry.example.test:443 HTTP/1.1\r\nHost: registry.example.test:443\r\n\r\nSSH-2.0-OpenSSH_9.6\r\n",
+      );
+      expect(result.status).toBe(200);
+      expect(dialed).toHaveLength(0);
+      expect(audit.at(-1)).toMatchObject({ reason: "tunnel must start with a TLS ClientHello" });
+    });
+
     it("refuses non-standard ports unless a rule lists them", async () => {
       const denied = await httpsViaConnect(sandbox, {
         authority: "git.example.test:8443",
@@ -360,14 +387,23 @@ describe("EgressBroker", () => {
     });
 
     it("allows a private address only when a rule names that IP literal", async () => {
+      // IP-literal tunnels carry no SNI; the fake upstream's certificate is
+      // for a hostname, so only the dial (not the TLS handshake) is checked.
       const result = await httpsViaConnect(sandbox, {
         authority: "10.0.0.7:443",
-        servername: "10.0.0.7",
+        servername: "",
         ca: upstream.caPem,
-        request: "",
+        request: "GET / HTTP/1.1\r\nHost: 10.0.0.7\r\nConnection: close\r\n\r\n",
       });
       expect(result.connect.status).toBe(200);
       expect(dialed).toEqual([{ address: "10.0.0.7", port: 443 }]);
+      const denied = await httpsViaConnect(sandbox, {
+        authority: "10.0.0.8:443",
+        servername: "",
+        ca: upstream.caPem,
+        request: "",
+      });
+      expect(denied.connect.status).toBe(403);
     });
 
     it("connects to the address it checked, never re-resolving", async () => {
