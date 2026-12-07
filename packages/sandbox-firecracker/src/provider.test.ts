@@ -60,7 +60,7 @@ function fakeWorld(dir: string) {
       const base = args[args.indexOf("--chroot-base-dir") + 1] as string;
       const root = join(base, "firecracker", id, "root");
       const pid = nextPid++;
-      alive.set(pid, `--id=${id}`);
+      alive.set(pid, id);
       await writeFile(join(root, "firecracker.pid"), String(pid));
       return { pid, exited: Promise.resolve(0) };
     },

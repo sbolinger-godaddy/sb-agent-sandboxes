@@ -42,8 +42,8 @@ export interface HostCommands {
   /** Signals a process (or a process group, with a negative pid). False if it does not exist. */
   kill(pid: number, signal: NodeJS.Signals): boolean;
   /**
-   * Whether `pid` is alive AND its command line contains `marker`. Guards
-   * against a recycled pid after a host restart.
+   * Whether `pid` is alive AND one of its command-line arguments is exactly
+   * `marker`. Guards against a recycled pid after a host restart.
    */
   isRunning(pid: number, marker: string): Promise<boolean>;
   interfaceExists(name: string): Promise<boolean>;

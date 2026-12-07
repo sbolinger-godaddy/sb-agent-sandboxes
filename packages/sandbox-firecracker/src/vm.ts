@@ -23,8 +23,11 @@ export interface VmHost {
   cgroupParent?: string;
 }
 
-/** Marker in Firecracker's command line identifying this sandbox's process. */
-export const processMarker = (id: string) => `--id=${id}`;
+/**
+ * Argument in Firecracker's command line identifying this sandbox's process.
+ * jailer execs `firecracker --id <id> ...`; the id is unique to the sandbox.
+ */
+export const processMarker = (id: string) => id;
 
 /** How long jailer and Firecracker get to bring the API socket up. */
 const API_READY_MS = 10_000;
