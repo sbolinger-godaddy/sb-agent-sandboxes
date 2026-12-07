@@ -133,6 +133,25 @@ importers:
         specifier: workspace:*
         version: link:../egress-broker
 
+  packages/sandbox-firecracker:
+    dependencies:
+      '@sb-agent-sandboxes/core':
+        specifier: workspace:*
+        version: link:../core
+      '@sb-agent-sandboxes/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@sb-agent-sandboxes/egress-broker':
+        specifier: workspace:*
+        version: link:../egress-broker
+      '@sb-agent-sandboxes/guest-agent':
+        specifier: workspace:*
+        version: link:../guest-agent
+
 packages:
 
   '@anthropic-ai/sdk@0.129.0':
