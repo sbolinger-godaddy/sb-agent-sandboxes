@@ -107,6 +107,18 @@ const SecretBackendSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("file"), path: z.string().min(1) }),
   /** Variables of the control plane process starting with `prefix`. */
   z.object({ type: z.literal("env"), prefix: z.string().min(1).default("SB_SECRET_") }),
+  /**
+   * AWS Secrets Manager: secret `NAME` is `<prefix>/NAME`, read with the
+   * default credential chain (the instance role on the sandbox host).
+   */
+  z.object({
+    type: z.literal("aws-secrets-manager"),
+    prefix: z.string().min(1),
+    /** Default: the SDK's region (`AWS_REGION`, the shared config, or IMDS). */
+    region: z.string().min(1).optional(),
+    /** In-memory cache lifetime; 0 reads Secrets Manager on every use. Default 60s. */
+    cacheTtlMs: z.number().int().min(0).max(300_000).default(60_000),
+  }),
 ]);
 
 /**

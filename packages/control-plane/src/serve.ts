@@ -9,6 +9,7 @@
  */
 import { join } from "node:path";
 import {
+  AwsSecretsManagerSecretBackend,
   EnvSecretBackend,
   FileSecretBackend,
   type SandboxProvider,
@@ -37,7 +38,8 @@ export function tokenPathFor(config: Config): string {
   return join(config.stateDir, "api-token");
 }
 
-function secretBackend(config: Config): SecretBackend | undefined {
+/** Builds the configured secret backend. Exported for tests. */
+export function secretBackend(config: Config): SecretBackend | undefined {
   switch (config.secrets?.type) {
     case undefined:
       return undefined;
@@ -45,6 +47,12 @@ function secretBackend(config: Config): SecretBackend | undefined {
       return new FileSecretBackend({ path: config.secrets.path });
     case "env":
       return new EnvSecretBackend({ prefix: config.secrets.prefix });
+    case "aws-secrets-manager":
+      return new AwsSecretsManagerSecretBackend({
+        prefix: config.secrets.prefix,
+        cacheTtlMs: config.secrets.cacheTtlMs,
+        ...(config.secrets.region ? { region: config.secrets.region } : {}),
+      });
   }
 }
 
