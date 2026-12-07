@@ -8,13 +8,14 @@
  * have no field where a secret could go.
  */
 import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   EgressPolicySchema,
   ResourceNameSchema,
   SandboxProfileSchema,
   SecretNameSchema,
 } from "@sb-agent-sandboxes/core";
+import { AuditConfigSchema, MAX_SECRET_CACHE_MS } from "@sb-agent-sandboxes/egress-broker";
 import { z } from "zod";
 
 const ScriptStepSchema = z.discriminatedUnion("type", [
@@ -108,6 +109,36 @@ const SecretBackendSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("env"), prefix: z.string().min(1).default("SB_SECRET_") }),
 ]);
 
+/**
+ * The egress broker `sb serve` runs in-process. It enforces each profile's
+ * `egressPolicy` and is the sandbox's only way out (see docs/egress.md).
+ */
+const EgressConfigSchema = z
+  .object({
+    /**
+     * `false` gives sandboxes no network at all instead (the shared
+     * `--internal` network). Policies are then not needed, but still validated.
+     */
+    enabled: z.boolean().default(true),
+    /** CA key and certificate, audit log. Default `<stateDir>/egress`. */
+    stateDir: z.string().min(1).optional(),
+    /**
+     * Where per-sandbox broker listeners bind, and how relay containers reach
+     * them. Default: the uplink network's gateway on Linux, loopback via
+     * `host.docker.internal` on Docker Desktop.
+     */
+    listen: z.object({ host: z.string().min(1), hostFromContainers: z.string().min(1) }).optional(),
+    /** Image for the per-sandbox relay container; must provide `node` >= 22. */
+    relayImage: z.string().min(1).optional(),
+    /** Docker network relays use to reach the broker. Default `sb-egress-uplink`. */
+    uplinkNetwork: z.string().min(1).optional(),
+    /** Cache secret values in memory for up to this long. Default 0: fetch per request. */
+    secretCacheMs: z.number().int().min(0).max(MAX_SECRET_CACHE_MS).default(0),
+    /** Audit sink: JSON lines on stderr and/or appended to a file in the egress state dir. */
+    audit: AuditConfigSchema,
+  })
+  .prefault({});
+
 const SandboxProviderSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("docker"),
@@ -130,8 +161,9 @@ export const ConfigSchema = z
     sandbox: SandboxProviderSchema,
     secrets: SecretBackendSchema.optional(),
     profiles: z.array(SandboxProfileSchema).min(1),
-    /** Not enforced yet: the egress broker is a later slice. Validated so profiles can reference them. */
+    /** Enforced by the egress broker for every sandbox whose profile names them. */
     egressPolicies: z.array(EgressPolicySchema).default([]),
+    egress: EgressConfigSchema,
     providers: z.array(ProviderConfigSchema).min(1),
     defaultModel: z.object({ provider: ResourceNameSchema, model: z.string().min(1) }),
     /** Working directory of the agent inside the sandbox. */
@@ -179,17 +211,36 @@ export const ConfigSchema = z
         message: "a provider names an apiKeySecret, so a secrets backend is required",
       });
     }
+    unique(
+      config.egressPolicies.map((p) => p.name),
+      "egressPolicies",
+    );
+    const injects = config.egressPolicies.some((p) => p.rules.some((r) => r.inject));
+    if (config.egress.enabled && injects && !config.secrets) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["secrets"],
+        message: "an egress policy injects a credential, so a secrets backend is required",
+      });
+    }
   });
 
 export type Config = z.infer<typeof ConfigSchema>;
 export type ConfigInput = z.input<typeof ConfigSchema>;
 
+/** Config after `parseConfig`: every path absolute, `egress.stateDir` filled in. */
+export type ResolvedConfig = Config & { egress: Config["egress"] & { stateDir: string } };
+
 /** Parses config, resolving relative paths against `baseDir` (the config file's directory). */
-export function parseConfig(raw: unknown, baseDir: string): Config {
+export function parseConfig(raw: unknown, baseDir: string): ResolvedConfig {
   const config = ConfigSchema.parse(raw);
   return {
     ...config,
     stateDir: resolve(baseDir, config.stateDir),
+    egress: {
+      ...config.egress,
+      stateDir: resolve(baseDir, config.egress.stateDir ?? join(config.stateDir, "egress")),
+    },
     ...(config.secrets?.type === "file"
       ? { secrets: { ...config.secrets, path: resolve(baseDir, config.secrets.path) } }
       : {}),
@@ -197,7 +248,7 @@ export function parseConfig(raw: unknown, baseDir: string): Config {
 }
 
 /** Reads and validates a config file. Errors name the offending fields, never values. */
-export async function loadConfig(path: string): Promise<Config> {
+export async function loadConfig(path: string): Promise<ResolvedConfig> {
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(path, "utf8"));

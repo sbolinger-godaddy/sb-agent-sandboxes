@@ -2,15 +2,16 @@
  * Egress policy: which outbound requests a sandbox may make, and which
  * credentials the egress broker injects into them.
  *
- * The policy is operator configuration. The broker (not built yet) calls
- * {@link decide} for every request leaving a sandbox; anything not allowed by
- * a rule is denied. The sandbox never sees injected credentials — the broker
- * adds them after the request has left the sandbox.
+ * The policy is operator configuration. The egress broker
+ * (`@sb-agent-sandboxes/egress-broker`) calls {@link decideConnect} for every
+ * CONNECT tunnel and {@link decide} for every request it can see; anything
+ * not allowed by a rule is denied. The sandbox never sees injected
+ * credentials — the broker adds them after the request has left the sandbox.
  *
- * `decide` only sees the hostname the sandbox asked for. To defeat DNS
- * rebinding the broker must also resolve the host itself and refuse
- * private, loopback, link-local and metadata addresses unless the policy
- * names that IP literal explicitly.
+ * Both functions only see the hostname the sandbox asked for. To defeat DNS
+ * rebinding the broker also resolves the host itself and refuses private,
+ * loopback, link-local and metadata addresses unless the policy names that
+ * IP literal explicitly (see {@link isAlwaysBlockedAddress}).
  */
 import { BlockList, isIP } from "node:net";
 import { z } from "zod";
@@ -129,21 +130,58 @@ ALWAYS_BLOCKED.addSubnet("fe80::", 10, "ipv6");
 ALWAYS_BLOCKED.addSubnet("fd00:ec2::", 32, "ipv6");
 
 /**
+ * What the broker does with a `CONNECT host:port` before it has seen any
+ * request inside the tunnel:
+ * - `tunnel`: the first matching rule needs no inspection, so bytes are
+ *   relayed opaquely and TLS is not terminated;
+ * - `inspect`: the first matching rule filters on method or path, or injects
+ *   a credential, so the broker must terminate TLS and run {@link decide} on
+ *   every request in the tunnel (a later rule may still match those);
+ * - `deny`: nothing can match.
+ */
+export type ConnectDecision =
+  | { action: "tunnel"; ruleIndex: number }
+  | { action: "inspect"; ruleIndex: number }
+  | { action: "deny"; reason: string };
+
+/**
+ * Decides a CONNECT tunnel (always `https`). Pure, like {@link decide}, and
+ * uses the same first-match order, so an inspected rule is never bypassed by
+ * opening an opaque tunnel to the same host.
+ */
+export function decideConnect(
+  policy: EgressPolicy,
+  request: { host: string; port: number },
+): ConnectDecision {
+  const host = normalizeEgressHost(request.host);
+  if (host === undefined) return deny("malformed host");
+  if (isBlockedHost(host)) return deny("destination address is always blocked");
+  for (const [ruleIndex, rule] of policy.rules.entries()) {
+    if (!hostMatches(rule.host, host)) continue;
+    if (!rule.ports.includes(request.port)) continue;
+    if (!rule.schemes.includes("https")) continue;
+    return needsInspection(rule)
+      ? { action: "inspect", ruleIndex }
+      : { action: "tunnel", ruleIndex };
+  }
+  return deny("no rule matches");
+}
+
+/**
  * Decides whether a request may leave the sandbox. Pure: no I/O, no clock,
  * same input -> same output.
  */
 export function decide(policy: EgressPolicy, request: EgressRequest): EgressDecision {
-  const host = normalizeHost(request.host);
+  const host = normalizeEgressHost(request.host);
   if (host === undefined) return deny("malformed host");
-  if (isBlockedAddress(host)) return deny("destination address is always blocked");
+  if (isBlockedHost(host)) return deny("destination address is always blocked");
 
   for (const [ruleIndex, rule] of policy.rules.entries()) {
     if (!hostMatches(rule.host, host)) continue;
     if (!rule.ports.includes(request.port)) continue;
     if (!rule.schemes.includes(request.scheme)) continue;
 
-    const needsInspection = rule.methods || rule.pathPrefixes || rule.inject;
-    if (needsInspection && (request.method === undefined || request.path === undefined)) {
+    if (needsInspection(rule) && (request.method === undefined || request.path === undefined)) {
       return deny(`rule ${ruleIndex} requires an inspected request (method and path)`);
     }
     if (rule.methods && !(rule.methods as readonly string[]).includes(request.method ?? "")) {
@@ -191,11 +229,15 @@ export function renderCredential(injection: CredentialInjection, secret: Uint8Ar
   return rendered;
 }
 
-function deny(reason: string): EgressDecision {
+function deny(reason: string): { action: "deny"; reason: string } {
   return { action: "deny", reason };
 }
 
-function normalizeHost(raw: string): string | undefined {
+/**
+ * Lowercases, strips IPv6 brackets and a trailing dot; `undefined` for
+ * anything that is neither a hostname nor an IP literal.
+ */
+export function normalizeEgressHost(raw: string): string | undefined {
   let host = raw.trim().toLowerCase();
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
   if (host.endsWith(".")) host = host.slice(0, -1);
@@ -203,10 +245,23 @@ function normalizeHost(raw: string): string | undefined {
   return HOSTNAME.test(host) ? host : undefined;
 }
 
-function isBlockedAddress(host: string): boolean {
-  const family = isIP(host);
-  if (family !== 0) return ALWAYS_BLOCKED.check(host, family === 4 ? "ipv4" : "ipv6");
+/**
+ * True for an IP address no policy may allow (loopback, unspecified,
+ * link-local, metadata). The broker applies this to every address a
+ * hostname resolves to, as well as to IP literals.
+ */
+export function isAlwaysBlockedAddress(address: string): boolean {
+  const family = isIP(address);
+  return family !== 0 && ALWAYS_BLOCKED.check(address, family === 4 ? "ipv4" : "ipv6");
+}
+
+function isBlockedHost(host: string): boolean {
+  if (isIP(host) !== 0) return isAlwaysBlockedAddress(host);
   return host === "localhost" || host.endsWith(".localhost");
+}
+
+function needsInspection(rule: EgressRule): boolean {
+  return Boolean(rule.methods || rule.pathPrefixes || rule.inject);
 }
 
 function hostMatches(pattern: string, host: string): boolean {

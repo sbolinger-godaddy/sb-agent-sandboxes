@@ -1,0 +1,35 @@
+{
+  "name": "@sb-agent-sandboxes/egress-broker",
+  "version": "0.1.0",
+  "description": "Egress broker: the sandbox's only way out. Enforces EgressPolicy and injects credentials.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "sb-egress": "./bin/sb-egress.mjs"
+  },
+  "exports": {
+    ".": {
+      "@sb-agent-sandboxes/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@sb-agent-sandboxes/source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sb-agent-sandboxes/core": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

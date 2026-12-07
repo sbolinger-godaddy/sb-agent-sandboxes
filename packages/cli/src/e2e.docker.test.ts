@@ -19,6 +19,7 @@ import { ApiClient } from "./client.js";
 
 const IMAGE = process.env.SB_DOCKER_TEST_IMAGE ?? "node:22-bookworm-slim";
 const NETWORK = "sb-sandboxes-e2e";
+const UPLINK = "sb-egress-uplink-e2e";
 const SB_BIN = fileURLToPath(new URL("../bin/sb.mjs", import.meta.url));
 
 function dockerAvailable(): boolean {
@@ -52,6 +53,22 @@ const providers = [
         ],
       },
       {
+        match: "EGRESS",
+        turns: [
+          [
+            {
+              type: "tool",
+              name: "bash",
+              arguments: {
+                command:
+                  'env | grep -c ^HTTPS_PROXY=; node --no-warnings -e \'fetch("https://registry.npmjs.org/", {signal: AbortSignal.timeout(15000)}).then(async r => console.log("status " + r.status + " " + (await r.text()).trim()), e => console.log("fetch failed"))\'',
+              },
+            },
+          ],
+          [{ type: "text", text: "Checked egress." }],
+        ],
+      },
+      {
         match: "SLOW",
         turns: [
           [
@@ -82,6 +99,7 @@ describe.skipIf(!enabled)("control plane end to end (real docker)", () => {
   let port: number;
   let plane: ChildProcess | undefined;
   let logs = "";
+  const sandboxIds = new Set<string>();
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "sb-e2e-"));
@@ -93,6 +111,9 @@ describe.skipIf(!enabled)("control plane end to end (real docker)", () => {
         stateDir: "./state",
         api: { host: "127.0.0.1", port },
         sandbox: { type: "docker", network: NETWORK },
+        // Egress is on: every sandbox's only way out is the broker, under
+        // policy "none" (deny everything), with the audit log in the state dir.
+        egress: { uplinkNetwork: UPLINK, audit: { stderr: false } },
         profiles: [{ name: "base", image: IMAGE, cpu: 1, memoryMb: 512, egressPolicy: "none" }],
         egressPolicies: [{ name: "none", rules: [] }],
         providers,
@@ -103,27 +124,20 @@ describe.skipIf(!enabled)("control plane end to end (real docker)", () => {
 
   afterAll(async () => {
     plane?.kill("SIGKILL");
-    // Remove this run's sandboxes, then the network.
-    try {
-      const ids = execFileSync(
-        "docker",
-        [
-          "ps",
-          "-aq",
-          "--filter",
-          "label=io.github.sb-agent-sandboxes.sandbox-id",
-          "--filter",
-          `network=${NETWORK}`,
-        ],
-        { encoding: "utf8" },
-      )
-        .split("\n")
-        .filter(Boolean);
-      if (ids.length > 0) execFileSync("docker", ["rm", "-f", ...ids], { stdio: "ignore" });
-      execFileSync("docker", ["network", "rm", NETWORK], { stdio: "ignore" });
-    } catch {
-      // Already gone.
+    // This run's sandboxes, their relays and per-sandbox networks, then the shared networks.
+    const docker = (args: string[]) => {
+      try {
+        execFileSync("docker", args, { stdio: "ignore" });
+      } catch {
+        // Already gone, or never created.
+      }
+    };
+    for (const id of sandboxIds) {
+      docker(["rm", "-f", id, `${id}-egress`]);
+      docker(["network", "rm", `${id}-net`]);
     }
+    docker(["network", "rm", NETWORK]);
+    docker(["network", "rm", UPLINK]);
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -216,6 +230,7 @@ describe.skipIf(!enabled)("control plane end to end (real docker)", () => {
 
     const sandboxId = (await client.getSession(session.id)).sandbox?.id;
     expect(sandboxId).toMatch(/^sb-[0-9a-f]{12}$/);
+    sandboxIds.add(sandboxId as string);
 
     // 2. Kill the control plane while a tool call is running.
     const slow = collect(
@@ -254,6 +269,32 @@ describe.skipIf(!enabled)("control plane end to end (real docker)", () => {
     });
     expect((await client.getSession(session.id)).sandbox?.id).toBe(sandboxId);
     expect(logs).toContain("sandbox reattached");
+
+    // 5. Egress after the restart: the reattached sandbox's only way out is
+    // the new broker, which denies everything under policy "none" and audits it.
+    const egress = collect(client, session.id, (e) => e.type === "done" || e.type === "error");
+    await egress.subscription.opened;
+    await client.sendMessage(session.id, "EGRESS check");
+    await withTimeout(egress.done, 60_000, "the egress run");
+    egress.subscription.close();
+    const probe = egress.events.find((e) => e.type === "tool.finished");
+    expect(probe).toMatchObject({ isError: false });
+    // The proxy is configured, and the broker refused the request.
+    expect((probe as { output: string }).output).toMatch(/^1\n/);
+    expect((probe as { output: string }).output).not.toContain("status 200");
+    const audit = (await readFile(join(dir, "state", "egress", "egress-audit.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(audit).toContainEqual(
+      expect.objectContaining({
+        sandboxId,
+        host: "registry.npmjs.org",
+        decision: "deny",
+        reason: "no rule matches",
+        injected: false,
+      }),
+    );
 
     // The interrupted bash call was reported to the agent, which then answered.
     const transcript = await transcriptOf(dir, session.id);

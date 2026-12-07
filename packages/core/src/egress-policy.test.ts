@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   decide,
+  decideConnect,
   type EgressPolicyInput,
   EgressPolicySchema,
   type EgressRequest,
+  isAlwaysBlockedAddress,
   renderCredential,
 } from "./egress-policy.js";
 
@@ -244,5 +246,64 @@ describe("renderCredential", () => {
         expect(String(error)).not.toContain("abc");
       }
     }
+  });
+});
+
+describe("decideConnect", () => {
+  const p = policy({
+    rules: [
+      { host: "github.com", pathPrefixes: ["/my-org/"], inject: { secret: "T" } },
+      { host: "registry.npmjs.org" },
+      { host: "*.example.com", methods: ["GET"] },
+      { host: "plain.example.org", schemes: ["http"], ports: [80] },
+    ],
+  });
+
+  it("tunnels opaquely when the first matching rule needs no inspection", () => {
+    expect(decideConnect(p, { host: "registry.npmjs.org", port: 443 })).toEqual({
+      action: "tunnel",
+      ruleIndex: 1,
+    });
+  });
+
+  it("asks for inspection when the first matching rule filters or injects", () => {
+    expect(decideConnect(p, { host: "github.com", port: 443 })).toEqual({
+      action: "inspect",
+      ruleIndex: 0,
+    });
+    expect(decideConnect(p, { host: "a.example.com", port: 443 })).toMatchObject({
+      action: "inspect",
+    });
+  });
+
+  it("denies other ports, http-only rules, unknown and blocked hosts", () => {
+    expect(decideConnect(p, { host: "registry.npmjs.org", port: 8443 })).toMatchObject({
+      action: "deny",
+    });
+    expect(decideConnect(p, { host: "plain.example.org", port: 80 })).toMatchObject({
+      action: "deny",
+    });
+    expect(decideConnect(p, { host: "evil.com", port: 443 })).toEqual({
+      action: "deny",
+      reason: "no rule matches",
+    });
+    expect(decideConnect(p, { host: "169.254.169.254", port: 443 })).toEqual({
+      action: "deny",
+      reason: "destination address is always blocked",
+    });
+  });
+});
+
+describe("isAlwaysBlockedAddress", () => {
+  it.each([
+    ["169.254.169.254", true],
+    ["::ffff:169.254.169.254", true],
+    ["127.0.0.1", true],
+    ["fd00:ec2::254", true],
+    ["10.0.0.1", false],
+    ["93.184.215.14", false],
+    ["not-an-ip", false],
+  ])("%s -> %s", (address, blocked) => {
+    expect(isAlwaysBlockedAddress(address)).toBe(blocked);
   });
 });

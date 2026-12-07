@@ -3,6 +3,7 @@
   "api": { "host": "127.0.0.1", "port": 7878 },
   "sandbox": { "type": "docker" },
   "secrets": { "type": "file", "path": "./secrets.local.json" },
+  "egress": { "audit": { "stderr": true, "file": "egress-audit.jsonl" } },
   "profiles": [
     {
       "name": "base",
@@ -10,9 +11,32 @@
       "cpu": 2,
       "memoryMb": 2048,
       "egressPolicy": "none"
+    },
+    {
+      "name": "git",
+      "image": "node:22-bookworm-slim",
+      "cpu": 2,
+      "memoryMb": 2048,
+      "egressPolicy": "git"
     }
   ],
-  "egressPolicies": [{ "name": "none", "rules": [] }],
+  "egressPolicies": [
+    { "name": "none", "rules": [] },
+    {
+      "name": "git",
+      "rules": [
+        {
+          "host": "github.com",
+          "pathPrefixes": ["/your-org/"],
+          "inject": {
+            "secret": "GITHUB_TOKEN",
+            "format": { "type": "basic", "username": "x-access-token" }
+          }
+        },
+        { "host": "registry.npmjs.org" }
+      ]
+    }
+  ],
   "providers": [
     {
       "id": "fake",

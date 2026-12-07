@@ -16,8 +16,8 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
-  type Config,
   loadConfig,
+  type ResolvedConfig,
   type SessionEvent,
   startControlPlane,
   tokenPathFor,
@@ -126,7 +126,7 @@ function required(value: string | undefined, name: string): string {
   return value;
 }
 
-async function clientFor(config: Config): Promise<ApiClient> {
+async function clientFor(config: ResolvedConfig): Promise<ApiClient> {
   const tokenPath = tokenPathFor(config);
   let token: string;
   try {
@@ -174,7 +174,7 @@ async function streamUntilSettled(
   return code;
 }
 
-async function serve(config: Config, io: Io): Promise<number> {
+async function serve(config: ResolvedConfig, io: Io): Promise<number> {
   const plane = await startControlPlane(config);
   io.err(`sb: control plane listening on ${plane.url} (token in ${plane.tokenPath})\n`);
   await new Promise<void>((resolve) => {

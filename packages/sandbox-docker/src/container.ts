@@ -5,6 +5,8 @@ export const GUEST_AGENT_PATH = "/opt/sb-agent/guest-agent.mjs";
 export const GUEST_SOCKET_DIR = "/run/sb-agent";
 export const GUEST_SOCKET_PATH = `${GUEST_SOCKET_DIR}/agent.sock`;
 export const GUEST_WORKSPACE = "/workspace";
+/** Read-only directory with the egress broker's CA (and a bundle with the system roots). */
+export const GUEST_EGRESS_DIR = "/etc/sb-egress";
 
 /** Label set on every container and network this provider creates. */
 export const LABEL = "io.github.sb-agent-sandboxes";
@@ -19,14 +21,20 @@ export interface RunArgsInput {
   /** Host path of the bundled guest agent. */
   agentBundlePath: string;
   pidsLimit: number;
+  /**
+   * Egress wiring (see `egress.ts`): the proxy environment and the host
+   * directory holding the broker CA, mounted read-only at `/etc/sb-egress`.
+   */
+  egress?: { env: Record<string, string>; caDir: string };
 }
 
 /**
  * Builds the `docker run` arguments for a sandbox container.
  *
  * Deliberately absent: `-p`/`-P` (no published ports), `--privileged`,
- * `--env` (no secrets or host environment reach the container), and any
- * mount other than the agent socket directory and the read-only agent.
+ * any `--env` other than the egress proxy settings (no secrets, profile or
+ * host environment reach the container), and any mount other than the agent
+ * socket directory, the read-only agent and the read-only broker CA.
  */
 export function buildRunArgs(input: RunArgsInput): string[] {
   const { profile } = input;
@@ -58,6 +66,13 @@ export function buildRunArgs(input: RunArgsInput): string[] {
     `${input.hostSocketDir}:${GUEST_SOCKET_DIR}`,
     "--volume",
     `${input.agentBundlePath}:${GUEST_AGENT_PATH}:ro`,
+    ...(input.egress
+      ? [
+          "--volume",
+          `${input.egress.caDir}:${GUEST_EGRESS_DIR}:ro`,
+          ...Object.entries(input.egress.env).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
+        ]
+      : []),
     "--entrypoint",
     "node",
     profile.image,

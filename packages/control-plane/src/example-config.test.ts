@@ -8,4 +8,25 @@ describe("sb.config.example.json", () => {
     const raw: unknown = JSON.parse(await readFile(url, "utf8"));
     expect(parseConfig(raw, "/repo").defaultModel.provider).toBe("fake");
   });
+
+  it("ships a git policy that injects only for the placeholder org, plus a plain npm allow", async () => {
+    const url = new URL("../../../sb.config.example.json", import.meta.url);
+    const config = parseConfig(JSON.parse(await readFile(url, "utf8")), "/repo");
+    const git = config.egressPolicies.find((p) => p.name === "git");
+    expect(git?.rules).toEqual([
+      {
+        host: "github.com",
+        ports: [443],
+        schemes: ["https"],
+        pathPrefixes: ["/your-org/"],
+        inject: {
+          secret: "GITHUB_TOKEN",
+          header: "authorization",
+          format: { type: "basic", username: "x-access-token" },
+        },
+      },
+      { host: "registry.npmjs.org", ports: [443], schemes: ["https"] },
+    ]);
+    expect(config.egress.stateDir).toBe("/repo/.sb-state/egress");
+  });
 });
