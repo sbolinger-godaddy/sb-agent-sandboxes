@@ -160,7 +160,7 @@ Other properties of the API:
 |---|---|
 | `stateDir` | SQLite store, API token, Docker sandbox socket directories, and (by default) the egress broker's CA and audit log under `egress/`. |
 | `api` | `{host: "127.0.0.1" \| "::1", port}`. |
-| `sandbox` | `{type: "docker", network?, connectMode?}`. |
+| `sandbox` | `{type: "docker", network?, connectMode?}`, or `{type: "firecracker", kernelPath, images, uid, gid, ...}` (see [firecracker.md](firecracker.md#host-prerequisites)). |
 | `secrets` | `{type: "file", path}` or `{type: "env", prefix}`. Required if any provider names an `apiKeySecret` or any egress policy injects a credential. |
 | `profiles` | `SandboxProfile[]` from `@sb-agent-sandboxes/core`. |
 | `egressPolicies` | `EgressPolicy[]`. Every profile references one; the egress broker enforces it. See [egress.md](egress.md). |
