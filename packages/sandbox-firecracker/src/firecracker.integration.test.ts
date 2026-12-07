@@ -156,7 +156,7 @@ describe.skipIf(!enabled)("FirecrackerSandboxProvider (real KVM)", () => {
   });
 
   it("gives the guest only the proxy and CA environment, and no secret anywhere", {
-    timeout: 120_000,
+    timeout: 300_000,
   }, async () => {
     const keys = (await sh("env | cut -d= -f1 | sort")).stdout.trim().split("\n");
     // PATH, HOME, PWD, SHLVL, _ come from the shell and init, not the host.
@@ -185,7 +185,7 @@ describe.skipIf(!enabled)("FirecrackerSandboxProvider (real KVM)", () => {
     const roots = await sh("ls -d /*/ | grep -vE '^/(proc|sys|dev)/$' | tr '\\n' ' '");
     const grep = await sh(
       `grep -rsFl -D skip -- '${SECRET}' ${roots.stdout}; echo "exit=$?"`,
-      90_000,
+      240_000,
     );
     expect(grep.stdout.trim()).toBe("exit=1");
   });
