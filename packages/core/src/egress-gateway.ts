@@ -48,6 +48,11 @@ export interface EgressAttachOptions {
   port?: number;
   /** Require the `SB-EGRESS/1 <token>` preamble. Default true. */
   requireToken?: boolean;
+  /**
+   * Reuse this token instead of generating one, e.g. when re-attaching a
+   * sandbox whose relay already holds it after a restart.
+   */
+  token?: string;
 }
 
 export interface EgressAttachment {
