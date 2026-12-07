@@ -8,7 +8,7 @@
  * `env` field and nothing from the host or operator environment is passed in.
  */
 
-/** Guest directory holding the broker CA (and the bundle below), read-only to the agent. */
+/** Guest directory holding the broker CA and the bundle below. Public files. */
 export const GUEST_EGRESS_DIR = "/etc/sb-egress";
 /** The broker CA certificate in the guest. */
 export const GUEST_CA_PATH = `${GUEST_EGRESS_DIR}/ca.pem`;

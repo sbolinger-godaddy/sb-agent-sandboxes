@@ -5,7 +5,7 @@
  * number of 512-byte sectors, so the host needs no `mkfs` or loop mount
  * and the guest reads it with `tar -xf /dev/vdb`.
  *
- * Contents (see `images/base/rootfs/sbin/sb-init`):
+ * Contents (see `images/base/rootfs/usr/sbin/sb-init`):
  * - `env`: `KEY=VALUE` lines, the ONLY environment the guest agent and
  *   dockerd get (the proxy and CA settings from `guestProxyEnv`);
  * - `ca.pem`: the egress broker's CA certificate.

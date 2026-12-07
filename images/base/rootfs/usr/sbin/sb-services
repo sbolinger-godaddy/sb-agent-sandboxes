@@ -1,0 +1,28 @@
+#!/bin/sh
+# Started by /sbin/sb-init under tini. Runs dockerd and keeps the guest
+# agent listening on vsock port $1, each with exactly the environment from
+# the config drive (/run/sb-config/env.sh): the public proxy and CA
+# settings, plus PATH and HOME.
+set -u
+AGENT_PORT="$1"
+
+run_env() {
+  env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
+    sh -c '. /run/sb-config/env.sh; exec "$@"' sh "$@"
+}
+
+mkdir -p /workspace /var/log
+
+# dockerd pulls through the broker (HTTPS_PROXY is in its environment) and
+# runs containers on its own bridge inside this VM.
+if command -v dockerd > /dev/null 2>&1; then
+  run_env dockerd --host unix:///run/docker.sock > /var/log/dockerd.log 2>&1 &
+fi
+
+# The guest agent; restarted if it (or its vsock bridge) ever exits.
+while :; do
+  run_env node /opt/sb-agent/guest-agent.mjs serve \
+    --socket /run/sb-agent/agent.sock --cwd /workspace --vsock "$AGENT_PORT"
+  echo "sb-services: guest agent exited ($?); restarting" > /dev/kmsg
+  sleep 1
+done

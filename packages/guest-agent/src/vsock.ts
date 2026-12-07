@@ -15,8 +15,8 @@
  * unreachable, so carrying on silently would be worse).
  *
  * Trust: only the host can open a vsock connection to the guest (vsock is
- * a host<->guest channel; there is no guest<->guest path), and the Unix
- * socket stays mode 0600 inside the guest.
+ * a host<->guest channel; there is no guest<->guest path), and inside the
+ * guest only root can connect to the Unix socket.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 
