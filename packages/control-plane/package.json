@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@sb-agent-sandboxes/core": "workspace:*",
+    "@sb-agent-sandboxes/egress-broker": "workspace:*",
     "@sb-agent-sandboxes/protocol": "workspace:*",
     "@sb-agent-sandboxes/sandbox-docker": "workspace:*",
     "@earendil-works/chord": "~1.8.0",

@@ -43,6 +43,43 @@ describe("config", () => {
     expect(result.success).toBe(false);
   });
 
+  it("enables egress by default, under the state dir", () => {
+    const config = parseConfig(base, "/etc/sb");
+    expect(config.egress).toMatchObject({
+      enabled: true,
+      stateDir: "/etc/sb/state/egress",
+      secretCacheMs: 0,
+      audit: { stderr: true, file: "egress-audit.jsonl" },
+    });
+    expect(
+      parseConfig({ ...base, egress: { stateDir: "/var/egress" } }, "/etc/sb").egress.stateDir,
+    ).toBe("/var/egress");
+  });
+
+  it("requires a secrets backend when an egress policy injects a credential", () => {
+    const egressPolicies = [
+      { name: "none", rules: [{ host: "github.com", inject: { secret: "GITHUB_TOKEN" } }] },
+    ];
+    expect(ConfigSchema.safeParse({ ...base, egressPolicies }).success).toBe(false);
+    expect(
+      ConfigSchema.safeParse({ ...base, egressPolicies, secrets: { type: "env" } }).success,
+    ).toBe(true);
+  });
+
+  it("caps the egress secret cache at 60 seconds", () => {
+    expect(ConfigSchema.safeParse({ ...base, egress: { secretCacheMs: 60_001 } }).success).toBe(
+      false,
+    );
+  });
+
+  it("rejects duplicate egress policy names", () => {
+    const egressPolicies = [
+      { name: "none", rules: [] },
+      { name: "none", rules: [] },
+    ];
+    expect(ConfigSchema.safeParse({ ...base, egressPolicies }).success).toBe(false);
+  });
+
   it("has no field for an inline API key", () => {
     const parsed = ConfigSchema.parse({
       ...base,
