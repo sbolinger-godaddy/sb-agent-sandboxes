@@ -5,5 +5,6 @@ export * from "./guest-env.js";
 export * from "./profile.js";
 export * from "./sandbox.js";
 export * from "./secret-backend.js";
+export * from "./secret-backends/aws-secrets-manager.js";
 export * from "./secret-backends/env.js";
 export * from "./secret-backends/file.js";
