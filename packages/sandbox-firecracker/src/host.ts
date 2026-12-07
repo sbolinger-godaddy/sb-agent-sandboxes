@@ -6,7 +6,8 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, chown, readFile, rmdir } from "node:fs/promises";
+import { access, chown, readFile, realpath, rmdir } from "node:fs/promises";
+import { basename } from "node:path";
 import { SandboxesError } from "@sb-agent-sandboxes/core";
 import { FirecrackerError } from "./errors.js";
 
@@ -145,6 +146,13 @@ export const systemHost: HostCommands = {
       await access(binary, constants.X_OK).catch(() => {
         throw new FirecrackerError("host_misconfigured", `${binary} is missing or not executable`);
       });
+      // jailer names the jail directory after the canonical exec file.
+      if (basename(await realpath(binary)) !== basename(binary)) {
+        throw new FirecrackerError(
+          "host_misconfigured",
+          `${binary} must not be a symlink to a differently named file`,
+        );
+      }
     }
   },
 };

@@ -27,7 +27,7 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, realpath, rm, unlink, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import {
   guestProxyEnv,
@@ -220,20 +220,11 @@ export class FirecrackerSandboxProvider implements SandboxProvider {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await chmod(dir, 0o700);
       }
-      // jailer canonicalizes its chroot base and exec file and names the jail
-      // after them; our paths must be the same ones.
+      // jailer canonicalizes its chroot base; our paths must be the same ones.
       if ((await realpath(options.stateDir)) !== options.stateDir) {
         throw new FirecrackerError(
           "host_misconfigured",
           `stateDir ${options.stateDir} must be an absolute path without symlinks`,
-        );
-      }
-      if (
-        basename(await realpath(options.firecrackerBinary)) !== basename(options.firecrackerBinary)
-      ) {
-        throw new FirecrackerError(
-          "host_misconfigured",
-          `firecrackerBinary ${options.firecrackerBinary} must not be a symlink to a differently named file`,
         );
       }
       if (options.egress) {
