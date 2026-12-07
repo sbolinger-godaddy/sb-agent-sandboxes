@@ -42,7 +42,7 @@ import { type FirecrackerApi, firecrackerApi } from "./api.js";
 import { configDriveFiles, tarArchive } from "./config-drive.js";
 import { type EgressLink, type FirecrackerEgressOptions, openEgressLink } from "./egress.js";
 import { FirecrackerError } from "./errors.js";
-import { type HostCommands, systemHost } from "./host.js";
+import { HostCommandError, type HostCommands, systemHost } from "./host.js";
 import {
   DEFAULT_AGENT_PORT,
   IN_JAIL,
@@ -54,10 +54,12 @@ import {
 import { readMetadata, type SandboxMetadata, writeMetadata } from "./metadata.js";
 import {
   type AddressPool,
+  allowListenerCommand,
   DEFAULT_POOL,
   DEFAULT_TAP_PREFIX,
   firewallRuleset,
   parsePool,
+  revokeListenerCommand,
   type SandboxAddresses,
   slotAddresses,
   tapDeleteCommand,
@@ -426,8 +428,7 @@ class FirecrackerSandbox implements Sandbox {
     await this.ctx.options.egress?.gateway.detach(this.id);
     const { host, cgroupParent } = this.ctx.vm;
     if (metadata?.slot !== undefined) {
-      const { tap } = slotAddresses(this.ctx.pool, metadata.slot, this.ctx.tapPrefix);
-      if (await host.interfaceExists(tap)) await host.run(...tapDeleteCommand(tap));
+      await this.removeTap(slotAddresses(this.ctx.pool, metadata.slot, this.ctx.tapPrefix));
     }
     if (cgroupParent) await host.removeCgroup(join("/sys/fs/cgroup", cgroupParent, this.id));
     await rm(this.paths.jailDir, { recursive: true, force: true });
@@ -443,6 +444,8 @@ class FirecrackerSandbox implements Sandbox {
     const addresses = this.addresses;
     const options = this.ctx.options.egress;
     if (!addresses || !options) return;
+    // A restarted provider re-applied the base ruleset, which emptied the map.
+    await this.ctx.vm.host.run(...allowListenerCommand(addresses));
     await this.openEgress(options, addresses);
   }
 
@@ -485,12 +488,17 @@ class FirecrackerSandbox implements Sandbox {
     await waitForExit(this.ctx.vm.host, pid, marker);
   }
 
-  /** Creates the tap (if missing) and the egress listener on its host address. */
+  /**
+   * Creates the tap (if missing), lets it reach exactly its own listener
+   * address in the firewall, and opens the egress listener there.
+   */
   private async connectNetwork(): Promise<void> {
     const addresses = this.addresses;
     const options = this.ctx.options.egress;
     if (!addresses || !options) return;
     const { host } = this.ctx.vm;
+    // Before the tap exists, so it is never up without its rule; idempotent.
+    await host.run(...allowListenerCommand(addresses));
     if (!(await host.interfaceExists(addresses.tap))) {
       for (const [command, args] of tapSetupCommands(addresses, this.ctx.options)) {
         await host.run(command, args);
@@ -514,9 +522,19 @@ class FirecrackerSandbox implements Sandbox {
   private async disconnectNetwork(): Promise<void> {
     await this.egress?.close();
     this.egress = undefined;
-    const addresses = this.addresses;
-    if (addresses && (await this.ctx.vm.host.interfaceExists(addresses.tap))) {
-      await this.ctx.vm.host.run(...tapDeleteCommand(addresses.tap));
+    if (this.addresses) await this.removeTap(this.addresses);
+  }
+
+  /** Deletes the tap, then its firewall entry. Each step is skipped if already gone. */
+  private async removeTap(addresses: SandboxAddresses): Promise<void> {
+    const { host } = this.ctx.vm;
+    if (await host.interfaceExists(addresses.tap))
+      await host.run(...tapDeleteCommand(addresses.tap));
+    if (this.ctx.options.egress) {
+      // "delete element" fails when absent (already removed, or a fresh ruleset).
+      await host.run(...revokeListenerCommand(addresses)).catch((error: unknown) => {
+        if (!(error instanceof HostCommandError)) throw error;
+      });
     }
   }
 }

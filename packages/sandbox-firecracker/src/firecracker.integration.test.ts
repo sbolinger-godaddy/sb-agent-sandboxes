@@ -181,8 +181,10 @@ describe.skipIf(!enabled)("FirecrackerSandboxProvider (real KVM)", () => {
     expect(injected.stdout).toBe(
       "200\nhello from git.example.test GET /my-org/repo.git/info/refs\n",
     );
+    // Every top-level directory except the kernel's virtual ones; exit 1 = no match anywhere.
+    const roots = await sh("ls -d /*/ | grep -vE '^/(proc|sys|dev)/$' | tr '\\n' ' '");
     const grep = await sh(
-      `grep -rsFl -D skip -- '${SECRET}' /bin /etc /home /opt /root /run /srv /tmp /usr /var /workspace; echo "exit=$?"`,
+      `grep -rsFl -D skip -- '${SECRET}' ${roots.stdout}; echo "exit=$?"`,
       90_000,
     );
     expect(grep.stdout.trim()).toBe("exit=1");
@@ -302,7 +304,8 @@ describe.skipIf(!enabled)("FirecrackerSandboxProvider (real KVM)", () => {
 
 function pgrep(id: string): boolean {
   try {
-    execFileSync("pgrep", ["-f", `--id ${id}`], { stdio: "ignore" });
+    // `--` so pgrep does not read the pattern as an option.
+    execFileSync("pgrep", ["-f", "--", `--id ${id}`], { stdio: "ignore" });
     return true;
   } catch {
     return false;

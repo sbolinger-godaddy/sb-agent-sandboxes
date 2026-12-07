@@ -114,10 +114,20 @@ export const systemHost: HostCommands = {
     systemHost
       .run("cp", ["--reflink=auto", "--sparse=always", "--no-preserve=all", source, destination])
       .then(() => undefined),
-  removeCgroup: (path) =>
-    rmdir(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    }),
+  removeCgroup: async (path) => {
+    // EBUSY until the killed VMM has been reaped by its new parent (init).
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rmdir(path);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") return;
+        if (code !== "EBUSY" || attempt >= 50) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  },
   preflight: async (binaries) => {
     if (process.platform !== "linux") {
       throw new FirecrackerError("host_misconfigured", "Firecracker needs a Linux host with KVM");

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowListenerCommand,
   DEFAULT_POOL,
   firewallRuleset,
   formatIp,
   guestMac,
   kernelIpArg,
   parsePool,
+  revokeListenerCommand,
   slotAddresses,
   tapName,
   tapSetupCommands,
@@ -97,6 +99,20 @@ describe("guest network configuration", () => {
   });
 });
 
+describe("listener firewall entries", () => {
+  const addresses = slotAddresses(parsePool(DEFAULT_POOL), 1, "sbt");
+  it("allow and revoke exactly this tap's host address", () => {
+    expect(allowListenerCommand(addresses)).toEqual([
+      "nft",
+      ["add", "element", "inet", "sb_firecracker", "listeners", '{ "sbt1" . 198.18.0.5 : accept }'],
+    ]);
+    expect(revokeListenerCommand(addresses)).toEqual([
+      "nft",
+      ["delete", "element", "inet", "sb_firecracker", "listeners", '{ "sbt1" . 198.18.0.5 }'],
+    ]);
+  });
+});
+
 describe("firewallRuleset", () => {
   const rules = firewallRuleset("sbt");
 
@@ -106,9 +122,10 @@ describe("firewallRuleset", () => {
     ).toBe(true);
   });
 
-  it("accepts only new TCP to the broker port on the tap's own address", () => {
+  it("accepts only new TCP to the broker port on a registered (tap, address) pair", () => {
+    expect(rules).toContain("map listeners {\n    type ifname . ipv4_addr : verdict\n  }");
     expect(rules).toContain(
-      'iifname "sbt*" meta nfproto ipv4 tcp dport 3128 ct state new fib daddr . iif type local accept',
+      'iifname "sbt*" meta nfproto ipv4 tcp dport 3128 ct state new iifname . ip daddr vmap @listeners',
     );
     expect(rules).toContain('iifname "sbt*" ct state established,related accept');
     // Everything else from a guest is dropped, after the two accepts.

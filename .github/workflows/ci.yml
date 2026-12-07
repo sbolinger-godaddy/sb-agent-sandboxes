@@ -53,7 +53,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
-          sudo modprobe vhost_vsock || true
+          sudo apt-get install -y --no-install-recommends nftables
       # Release tarball, checksum-pinned (the release's own SHA256SUMS is
       # inside the tarball, so it is checked after the pinned outer sum).
       - name: Install Firecracker and jailer
@@ -74,16 +74,6 @@ jobs:
         run: images/build.sh --browser images/out
       - name: Smoke-test the browser layer
         run: docker run --rm --network none sb-guest-browser:build node /opt/sb-browser/smoke.mjs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: guest-images
-          path: |
-            images/out/manifest.json
-            images/out/vmlinux
-            images/out/base/rootfs.ext4
-            images/out/browser/rootfs.ext4
-          compression-level: 6
-          retention-days: 14
       - name: Firecracker integration test
         run: |
           sudo groupadd --system --gid 64000 sbfc
@@ -97,6 +87,18 @@ jobs:
             SB_FC_ROOTFS="$PWD/images/out/base/rootfs.ext4" \
             SB_FC_UID=64000 SB_FC_GID=64000 \
             pnpm --filter @sb-agent-sandboxes/sandbox-firecracker exec vitest run src/firecracker.integration.test.ts
+      # After the test, so its result comes first; uploaded whatever it says.
+      - if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guest-images
+          path: |
+            images/out/manifest.json
+            images/out/vmlinux
+            images/out/base/rootfs.ext4
+            images/out/browser/rootfs.ext4
+          compression-level: 6
+          retention-days: 14
       - name: Sandbox logs on failure
         if: failure()
         run: sudo sh -c 'tail -n 200 /srv/sbfc-it/sandboxes/*/firecracker.log' || true

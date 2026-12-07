@@ -232,8 +232,13 @@ describe("FirecrackerSandboxProvider (fake host)", () => {
     expect(drive).toContain("HTTPS_PROXY=http://198.18.0.1:3128\n");
     expect(drive).toContain("BEGIN CERTIFICATE");
 
-    // Firewall before the tap, the tap before the VM, the VM configured before it starts.
-    const order = ["nft -f -", "ip tuntap add dev sbt0", "spawn /opt/fc/jailer"];
+    // Firewall, then this tap's entry, then the tap, then the VM, configured before it starts.
+    const order = [
+      "nft -f -",
+      'nft add element inet sb_firecracker listeners { "sbt0" . 198.18.0.1 : accept }',
+      "ip tuntap add dev sbt0",
+      "spawn /opt/fc/jailer",
+    ];
     const positions = order.map((c) => world.commands.findIndex((x) => x.startsWith(c)));
     expect(positions.every((p, i) => p >= 0 && (i === 0 || p > (positions[i - 1] as number)))).toBe(
       true,
@@ -344,6 +349,9 @@ describe("FirecrackerSandboxProvider (fake host)", () => {
     expect(world.alive.size).toBe(0);
     expect(world.taps.size).toBe(0);
     expect(egress.attached.size).toBe(0);
+    expect(world.commands).toContain(
+      'nft delete element inet sb_firecracker listeners { "sbt0" . 198.18.0.1 }',
+    );
     expect(await readdir(join(stateDir, "jail", "firecracker"))).toEqual([]);
     expect(await readdir(join(stateDir, "sandboxes"))).toEqual([]);
     expect(await readdir(join(stateDir, "slots"))).toEqual([]);

@@ -8,17 +8,17 @@
  * Attribution: the broker listener for a sandbox binds that sandbox's own
  * `hostIp`, so the address a connection arrives on identifies the sandbox.
  * The guest cannot pick another sandbox's address because the firewall
- * below only accepts TCP to port 3128 on an address that is configured on
- * the SAME tap the packet came in on (`fib daddr . iif type local`). Linux
- * would otherwise accept a packet for any local address on any interface
- * (the weak host model), so without that check a guest could route to its
- * neighbour's listener.
+ * below only accepts TCP to port 3128 on the exact (tap, host address) pair
+ * registered for that sandbox (the `listeners` map). Linux would otherwise
+ * accept a packet for any local address on any interface (the weak host
+ * model), so without that check a guest could route to its neighbour's
+ * listener.
  *
  * The firewall (table `inet sb_firecracker`, installed atomically and
  * idempotently before any tap exists) enforces, for every interface named
  * `<tapPrefix>*`:
- * - input: only new TCP connections to port 3128 on the tap's own address,
- *   plus their replies. Everything else from a guest to the host is dropped:
+ * - input: only new TCP connections to port 3128 whose (input tap,
+ *   destination address) is in `listeners`, plus their replies. Everything else from a guest to the host is dropped:
  *   other ports, other host addresses, ICMP, DHCP, IPv6.
  * - forward: nothing is routed to or from a tap, whatever `ip_forward` says,
  *   so the guest has no way to the internet, other VMs or the metadata
@@ -27,9 +27,13 @@
  *   replies are allowed). This stops a hostile DNS answer from steering the
  *   broker at another sandbox's guest address.
  *
- * nftables chains of the same hook all have to accept a packet, so these
- * drops hold whatever other rules (Docker, ufw) exist. Taps also get IPv6
- * disabled and strict reverse-path filtering.
+ * A sandbox's `listeners` element is added before its tap comes up and
+ * removed with the tap. Applying the base ruleset again flushes the table,
+ * so the provider does it only once per process, before any tap exists;
+ * stale elements of sandboxes from an earlier run are re-added on attach or
+ * resume. nftables chains of the same hook all have to accept a packet, so
+ * these drops hold whatever other rules (Docker, ufw) exist. Taps also get
+ * IPv6 disabled and strict reverse-path filtering.
  *
  * The guest is given no default route (`ip=` without a gateway) and no DNS
  * server; the broker resolves names. That is convenience, not the control:
@@ -132,10 +136,13 @@ export function firewallRuleset(tapPrefix: string): string {
   return `add table inet ${NFT_TABLE}
 flush table inet ${NFT_TABLE}
 table inet ${NFT_TABLE} {
+  map listeners {
+    type ifname . ipv4_addr : verdict
+  }
   chain input {
     type filter hook input priority -10; policy accept;
     iifname ${taps} ct state established,related accept
-    iifname ${taps} meta nfproto ipv4 tcp dport ${EGRESS_PORT} ct state new fib daddr . iif type local accept
+    iifname ${taps} meta nfproto ipv4 tcp dport ${EGRESS_PORT} ct state new iifname . ip daddr vmap @listeners
     iifname ${taps} drop
   }
   chain forward {
@@ -150,6 +157,36 @@ table inet ${NFT_TABLE} {
   }
 }
 `;
+}
+
+/** `nft` arguments allowing this sandbox's guest to reach its own listener (idempotent). */
+export function allowListenerCommand(addresses: SandboxAddresses): [string, string[]] {
+  return [
+    "nft",
+    [
+      "add",
+      "element",
+      "inet",
+      NFT_TABLE,
+      "listeners",
+      `{ "${addresses.tap}" . ${addresses.hostIp} : accept }`,
+    ],
+  ];
+}
+
+/** `nft` arguments removing this sandbox's listener entry. Fails if it is absent. */
+export function revokeListenerCommand(addresses: SandboxAddresses): [string, string[]] {
+  return [
+    "nft",
+    [
+      "delete",
+      "element",
+      "inet",
+      NFT_TABLE,
+      "listeners",
+      `{ "${addresses.tap}" . ${addresses.hostIp} }`,
+    ],
+  ];
 }
 
 /** Commands that create and configure a sandbox's tap (run in order, as root). */
