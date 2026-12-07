@@ -109,6 +109,36 @@ jobs:
         if: failure()
         run: sudo sh -c 'tail -n 200 /srv/sbfc-it/sandboxes/*/firecracker.log' || true
 
+  # The CDK app, synthesized with only the placeholder config: proves the
+  # code holds nothing environment-specific (PLAN.md, "Guardrails"). The
+  # snapshot, cdk-nag and leak tests also run in `check` via `pnpm test`.
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: cdk synth (placeholder config, cdk-nag AwsSolutions)
+        working-directory: infra
+        run: pnpm synth
+      - name: Refuses to deploy placeholders
+        working-directory: infra
+        run: |
+          if pnpm exec cdk synth --quiet -c config=config/example.json -c deploy=true; then
+            echo "deploy=true accepted placeholder values" >&2; exit 1
+          fi
+      - name: No real account id in the synthesized templates
+        working-directory: infra
+        run: |
+          if grep -rhoE '(^|[^0-9])[0-9]{12}([^0-9]|$)' cdk.out/*.template.json | grep -vE '123456789012|111122223333'; then
+            echo "a 12-digit number other than the placeholder account is in a template" >&2; exit 1
+          fi
+      - run: pnpm --filter @sb-agent-sandboxes/infra test
+
   gitleaks:
     runs-on: ubuntu-latest
     env:

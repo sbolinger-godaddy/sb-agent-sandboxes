@@ -1,0 +1,40 @@
+{
+  "name": "sb",
+  "account": "123456789012",
+  "region": "us-east-1",
+  "network": {
+    "cidr": "10.42.0.0/16",
+    "availabilityZones": ["us-east-1a", "us-east-1b"],
+    "interfaceEndpoints": true,
+    "flowLogRetentionDays": 90
+  },
+  "host": {
+    "instanceType": "c7i.metal-24xl",
+    "rootVolumeGb": 50,
+    "stateVolumeGb": 500,
+    "stateVolumeIops": 3000,
+    "stateVolumeThroughputMbps": 250,
+    "sandboxUid": 64000
+  },
+  "secrets": {
+    "names": ["GITHUB_TOKEN", "ANTHROPIC_API_KEY"]
+  },
+  "logs": {
+    "retentionDays": 365
+  },
+  "storage": {
+    "imageNoncurrentDays": 30,
+    "snapshotExpirationDays": 14
+  },
+  "access": {
+    "operatorPrincipals": ["arn:aws:iam::123456789012:role/REPLACE_ME-operator-role"]
+  },
+  "llm": {
+    "assumeRoleArns": [],
+    "executeApiArns": [],
+    "bedrockArns": []
+  },
+  "tags": {
+    "project": "sb-agent-sandboxes"
+  }
+}
