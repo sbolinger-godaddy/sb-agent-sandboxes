@@ -17,10 +17,16 @@ Roughly "Amp Orbs for one person, that you run yourself."
 | `packages/guest-agent` | The small process that runs inside a sandbox, listens on a socket, and executes exec / file requests. Bundled to a single file for baking into images. |
 | `packages/egress-broker` | The egress broker: each sandbox's only way out. Enforces `EgressPolicy`, terminates TLS where a rule inspects requests, injects credentials, guards against DNS rebinding, audits every decision. Also the `sb-egress` CLI. See [docs/egress.md](docs/egress.md). |
 | `packages/sandbox-docker` | `SandboxProvider` backed by Docker, for local development. Not a security boundary. With egress on, each sandbox gets its own network whose only peer is a relay to the broker. |
+| `packages/sandbox-firecracker` | The production `SandboxProvider`: one jailed Firecracker microVM per sandbox, guest agent over vsock, one tap whose only reachable address is the sandbox's broker listener, real snapshot pause/resume. See [docs/firecracker.md](docs/firecracker.md). |
+| `images/` | Reproducible guest artifacts: pinned kernel, `base` and `browser` root filesystems, manifest. See [images/README.md](images/README.md). |
 | `packages/control-plane` | The long-running service: sessions, the durable agent loop (Pi Durable over SQLite), the sandbox `ExecutionEnv`, LLM providers, and the authenticated local API. See [docs/control-plane.md](docs/control-plane.md). |
 | `packages/cli` | `sb`, a small dev client for the local API. |
 
-Not built yet: Firecracker provider, AWS infrastructure, desktop app.
+Not built yet: AWS infrastructure (and with it the idle scheduler), desktop app.
+
+## Production substrate
+
+Sandboxes run as Firecracker microVMs on a Linux host with KVM (`sandbox.type: "firecracker"`): own kernel, no inbound network, the guest agent reachable only over vsock, and one route out to the egress broker. Idle sandboxes can be paused to a memory snapshot and resumed with processes intact. Host prerequisites, the networking model, the snapshot lifecycle and how CI runs real VMs are in [docs/firecracker.md](docs/firecracker.md); guest images are built by [`images/build.sh`](images/README.md).
 
 ## Run it locally
 

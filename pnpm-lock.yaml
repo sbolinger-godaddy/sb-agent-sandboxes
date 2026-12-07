@@ -72,6 +72,9 @@ importers:
       '@sb-agent-sandboxes/sandbox-docker':
         specifier: workspace:*
         version: link:../sandbox-docker
+      '@sb-agent-sandboxes/sandbox-firecracker':
+        specifier: workspace:*
+        version: link:../sandbox-firecracker
       ws:
         specifier: ^8.18.0
         version: 8.23.1
@@ -132,6 +135,25 @@ importers:
       '@sb-agent-sandboxes/egress-broker':
         specifier: workspace:*
         version: link:../egress-broker
+
+  packages/sandbox-firecracker:
+    dependencies:
+      '@sb-agent-sandboxes/core':
+        specifier: workspace:*
+        version: link:../core
+      '@sb-agent-sandboxes/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@sb-agent-sandboxes/egress-broker':
+        specifier: workspace:*
+        version: link:../egress-broker
+      '@sb-agent-sandboxes/guest-agent':
+        specifier: workspace:*
+        version: link:../guest-agent
 
 packages:
 

@@ -16,6 +16,7 @@ import {
 } from "@sb-agent-sandboxes/core";
 import { auditSinkFromConfig, EgressBroker } from "@sb-agent-sandboxes/egress-broker";
 import { DockerSandboxProvider } from "@sb-agent-sandboxes/sandbox-docker";
+import { FirecrackerSandboxProvider } from "@sb-agent-sandboxes/sandbox-firecracker";
 import { BearerTokenAuthenticator, loadOrCreateToken } from "./api/auth.js";
 import { type ApiServer, startApiServer } from "./api/server.js";
 import type { Config, ResolvedConfig } from "./config.js";
@@ -62,7 +63,8 @@ async function egressBroker(
   });
 }
 
-function sandboxProvider(
+/** Builds the configured substrate. Exported for tests. */
+export function sandboxProvider(
   config: ResolvedConfig,
   broker: EgressBroker | undefined,
 ): SandboxProvider {
@@ -84,6 +86,23 @@ function sandboxProvider(
                 ...(egress.uplinkNetwork ? { uplinkNetwork: egress.uplinkNetwork } : {}),
               },
             }
+          : {}),
+      });
+    case "firecracker":
+      return new FirecrackerSandboxProvider({
+        // Absolute and stable across restarts so attach() finds each jail again.
+        stateDir: sandbox.stateDir ?? join(config.stateDir, "firecracker"),
+        kernelPath: sandbox.kernelPath,
+        images: sandbox.images,
+        firecrackerBinary: sandbox.firecrackerBinary,
+        jailerBinary: sandbox.jailerBinary,
+        uid: sandbox.uid,
+        gid: sandbox.gid,
+        ...(sandbox.addressPool ? { addressPool: sandbox.addressPool } : {}),
+        ...(sandbox.cgroupParent !== undefined ? { cgroupParent: sandbox.cgroupParent } : {}),
+        console: sandbox.console,
+        ...(broker
+          ? { egress: { gateway: broker, requireToken: sandbox.requireEgressToken } }
           : {}),
       });
   }
@@ -137,8 +156,8 @@ export async function startControlPlane(
     close: async () => {
       await server.close();
       await sessions.close();
-      // Sandboxes outlive the control plane; their relays reconnect to a
-      // fresh listener when they are reattached after a restart.
+      // Sandboxes outlive the control plane; each gets a fresh broker
+      // listener when it is reattached after a restart.
       await egress?.close();
     },
   };

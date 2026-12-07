@@ -24,6 +24,7 @@
     "@sb-agent-sandboxes/egress-broker": "workspace:*",
     "@sb-agent-sandboxes/protocol": "workspace:*",
     "@sb-agent-sandboxes/sandbox-docker": "workspace:*",
+    "@sb-agent-sandboxes/sandbox-firecracker": "workspace:*",
     "@earendil-works/chord": "~1.8.0",
     "@earendil-works/pi-ai": "~1.8.0",
     "@earendil-works/pi-durable": "~1.8.0",

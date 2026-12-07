@@ -29,8 +29,8 @@
  * reject the option, so a sandbox is never created with the host reachable.
  */
 import { fileURLToPath } from "node:url";
-import type { EgressGateway } from "@sb-agent-sandboxes/core";
-import { GUEST_EGRESS_DIR, LABEL } from "./container.js";
+import { type EgressGateway, GUEST_CA_PATH, guestProxyEnv } from "@sb-agent-sandboxes/core";
+import { LABEL } from "./container.js";
 
 export interface DockerEgressOptions {
   /** The broker. Its CA certificate is installed in each sandbox. */
@@ -49,15 +49,7 @@ export interface DockerEgressOptions {
   uplinkNetwork?: string;
 }
 
-/** The broker CA certificate in the sandbox (read-only mount). */
-export const GUEST_CA_PATH = `${GUEST_EGRESS_DIR}/ca.pem`;
-/**
- * The system roots plus the broker CA, for tools whose CA setting replaces
- * rather than extends their trust store (OpenSSL, git, curl, requests).
- * Opaque tunnels still present the real server's certificate, so these
- * tools need the real roots too.
- */
-export const GUEST_CA_BUNDLE_PATH = `${GUEST_EGRESS_DIR}/ca-bundle.pem`;
+export { GUEST_CA_BUNDLE_PATH, GUEST_CA_PATH } from "@sb-agent-sandboxes/core";
 /** Port the relay listens on inside the sandbox network. */
 export const RELAY_PORT = 3128;
 /** The relay's name on the sandbox network. */
@@ -73,23 +65,7 @@ export const relayContainerName = (sandboxId: string) => `${sandboxId}-egress`;
  * environment is passed, and nothing here is secret.
  */
 export function sandboxProxyEnv(): Record<string, string> {
-  return {
-    HTTP_PROXY: PROXY_URL,
-    HTTPS_PROXY: PROXY_URL,
-    http_proxy: PROXY_URL,
-    https_proxy: PROXY_URL,
-    // Empty: nothing bypasses the proxy (there is no other route anyway).
-    NO_PROXY: "",
-    no_proxy: "",
-    // Node's built-in fetch honours HTTP(S)_PROXY only with this set.
-    NODE_USE_ENV_PROXY: "1",
-    // Additive for Node, so the CA alone.
-    NODE_EXTRA_CA_CERTS: GUEST_CA_PATH,
-    SSL_CERT_FILE: GUEST_CA_BUNDLE_PATH,
-    GIT_SSL_CAINFO: GUEST_CA_BUNDLE_PATH,
-    CURL_CA_BUNDLE: GUEST_CA_BUNDLE_PATH,
-    REQUESTS_CA_BUNDLE: GUEST_CA_BUNDLE_PATH,
-  };
+  return guestProxyEnv(PROXY_URL);
 }
 
 export function sandboxNetworkCreateArgs(sandboxId: string): string[] {

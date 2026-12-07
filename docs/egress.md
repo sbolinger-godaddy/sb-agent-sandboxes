@@ -157,12 +157,6 @@ curl -x http://127.0.0.1:3128 https://example.com/                  # 403, and a
 
 In standalone mode `requireToken` defaults to `false`, because there is no relay to hold the token. Attribution then rests on each sandbox reaching only its own listener.
 
-## Firecracker upgrade path
+## Firecracker
 
-The Docker substrate is for local development and is not a security boundary (containers share a kernel). The production substrate keeps the same broker and policy and changes only how traffic reaches it:
-
-- **Per-VM tap device.** Each microVM gets its own tap interface on the host, inside the jailer's network namespace. The only host address on it is the broker's listener for that VM. A route of the VM's `/30` to nothing else, plus `rp_filter` and an nftables rule that drops everything from the tap except TCP to that listener, gives the same "one sandbox, one listener" attribution as the Docker relay. Since the tap identifies the VM, no token is needed, though keeping it costs nothing.
-- **Or vsock only, no guest network.** The guest has no network interface at all. A tiny in-guest forwarder listens on `127.0.0.1:3128` and tunnels each connection over vsock (`AF_VSOCK`, the VM's CID) to the host agent, which hands it to that VM's broker listener. The CID comes from Firecracker, not from the guest, so attribution is unforgeable. This removes the guest IP stack from the attack surface and matches PLAN.md's "vsock only".
-- **Metadata.** Either way the guest has no route to `169.254.169.254`. The host keeps IMDSv2 with hop limit 1, and the broker refuses link-local destinations anyway.
-
-`EgressGateway` is the seam: the Firecracker provider calls `attach(vmId, policy, ...)` when it starts a VM, wires the tap or vsock to the returned listener, and calls `detach()` on destroy. The broker does not change.
+The production substrate keeps the same broker and policy and changes only how traffic reaches it. Each microVM gets its own tap and /30; its broker listener binds the host side of that /30, so the listener address identifies the sandbox and no token is needed (`requireToken: false`, with the preamble available as an option). An nftables table accepts only TCP to port 3128 on the tap's own address and drops everything else, including forwarding. The guest has no default route and no DNS. See [firecracker.md](firecracker.md#networking).

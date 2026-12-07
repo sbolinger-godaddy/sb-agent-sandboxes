@@ -1,12 +1,10 @@
-import type { SandboxProfile, SandboxState } from "@sb-agent-sandboxes/core";
+import { GUEST_EGRESS_DIR, type SandboxProfile, type SandboxState } from "@sb-agent-sandboxes/core";
 
 /** Paths inside the container. */
 export const GUEST_AGENT_PATH = "/opt/sb-agent/guest-agent.mjs";
 export const GUEST_SOCKET_DIR = "/run/sb-agent";
 export const GUEST_SOCKET_PATH = `${GUEST_SOCKET_DIR}/agent.sock`;
 export const GUEST_WORKSPACE = "/workspace";
-/** Read-only directory with the egress broker's CA (and a bundle with the system roots). */
-export const GUEST_EGRESS_DIR = "/etc/sb-egress";
 
 /** Label set on every container and network this provider creates. */
 export const LABEL = "io.github.sb-agent-sandboxes";

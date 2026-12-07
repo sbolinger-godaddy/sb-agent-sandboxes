@@ -44,7 +44,7 @@ Lifecycle, following PLAN.md "Lifecycle":
    - sandbox gone or not running: destroy what is left, create a fresh sandbox, and in the same commit as the new binding admit a note into the conversation telling the agent its working copy was recreated (lifecycle step 5). The API emits `sandbox.recreated`.
 5. **Archive.** `POST /v1/sessions/:id/archive` aborts any run, destroys the sandbox, clears the binding and marks the session archived. The transcript stays; archived sessions refuse new messages.
 
-Idle snapshotting (lifecycle step 3) needs `pauseResume`, which the Docker substrate does not support, so this slice has no idle scheduler.
+Idle snapshotting (lifecycle step 3) needs `pauseResume`. The Firecracker substrate has it ([firecracker.md](firecracker.md#snapshot-lifecycle)); Docker does not. Deciding *when* to pause an idle sandbox and when to delete a paused one is the scheduler's job, which arrives with the AWS slice; the control plane does not pause sandboxes on its own yet.
 
 ### Crash recovery and duplicates
 
@@ -160,7 +160,7 @@ Other properties of the API:
 |---|---|
 | `stateDir` | SQLite store, API token, Docker sandbox socket directories, and (by default) the egress broker's CA and audit log under `egress/`. |
 | `api` | `{host: "127.0.0.1" \| "::1", port}`. |
-| `sandbox` | `{type: "docker", network?, connectMode?}`. |
+| `sandbox` | `{type: "docker", network?, connectMode?}`, or `{type: "firecracker", kernelPath, images, uid, gid, ...}` (see [firecracker.md](firecracker.md#host-prerequisites)). |
 | `secrets` | `{type: "file", path}` or `{type: "env", prefix}`. Required if any provider names an `apiKeySecret` or any egress policy injects a credential. |
 | `profiles` | `SandboxProfile[]` from `@sb-agent-sandboxes/core`. |
 | `egressPolicies` | `EgressPolicy[]`. Every profile references one; the egress broker enforces it. See [egress.md](egress.md). |

@@ -1,6 +1,7 @@
 export * from "./egress-gateway.js";
 export * from "./egress-policy.js";
 export * from "./errors.js";
+export * from "./guest-env.js";
 export * from "./profile.js";
 export * from "./sandbox.js";
 export * from "./secret-backend.js";

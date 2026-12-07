@@ -1,0 +1,31 @@
+{
+  "name": "@sb-agent-sandboxes/sandbox-firecracker",
+  "version": "0.1.0",
+  "description": "SandboxProvider backed by Firecracker microVMs under jailer: the production substrate.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@sb-agent-sandboxes/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sb-agent-sandboxes/core": "workspace:*",
+    "@sb-agent-sandboxes/protocol": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@sb-agent-sandboxes/egress-broker": "workspace:*",
+    "@sb-agent-sandboxes/guest-agent": "workspace:*"
+  }
+}

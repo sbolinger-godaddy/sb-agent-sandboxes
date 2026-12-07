@@ -1,0 +1,62 @@
+#!/bin/sh
+# PID 1 of a Firecracker sandbox (booted with init=/sbin/sb-init).
+#
+# Mounts the kernel filesystems, reads the config drive (/dev/vdb, a tar
+# archive the host writes: see packages/sandbox-firecracker/src/config-drive.ts),
+# installs the egress broker CA, then hands PID 1 to tini, which runs
+# /sbin/sb-services (dockerd and the guest agent on vsock).
+#
+# Security: the ONLY environment the agent and dockerd get is the `env`
+# file from the config drive (public proxy and CA settings). Nothing here
+# reads or writes a secret. The config drive is read-only to the guest.
+set -u
+
+AGENT_PORT=1024
+CONFIG_DIR=/run/sb-config
+EGRESS_DIR=/etc/sb-egress
+
+log() { echo "sb-init: $*" > /dev/kmsg 2>/dev/null || echo "sb-init: $*" >&2; }
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm /run /tmp /sys/fs/cgroup
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp
+mount -t cgroup2 -o nsdelegate cgroup2 /sys/fs/cgroup
+hostname sandbox
+ip link set lo up
+
+# Config drive: env + CA.
+mkdir -p "$CONFIG_DIR"
+if [ -b /dev/vdb ]; then
+  tar -xf /dev/vdb -C "$CONFIG_DIR" || log "config drive unreadable"
+fi
+: > "$CONFIG_DIR/env.sh"
+if [ -f "$CONFIG_DIR/env" ]; then
+  # Values are validated host-side to need no quoting; export each line.
+  while IFS= read -r line; do
+    case "$line" in
+      [A-Za-z_]*=*) echo "export $line" >> "$CONFIG_DIR/env.sh" ;;
+    esac
+  done < "$CONFIG_DIR/env"
+fi
+chmod 0444 "$CONFIG_DIR/env.sh"
+
+# Broker CA: alone, and appended to the system roots (see guestProxyEnv in core).
+mkdir -p "$EGRESS_DIR"
+if [ -f "$CONFIG_DIR/ca.pem" ]; then
+  cp "$CONFIG_DIR/ca.pem" "$EGRESS_DIR/ca.pem"
+  cat /etc/ssl/certs/ca-certificates.crt "$CONFIG_DIR/ca.pem" > "$EGRESS_DIR/ca-bundle.pem"
+  cp "$CONFIG_DIR/ca.pem" /usr/local/share/ca-certificates/sb-egress.crt
+  update-ca-certificates > /dev/null 2>&1 || log "update-ca-certificates failed"
+else
+  cp /etc/ssl/certs/ca-certificates.crt "$EGRESS_DIR/ca-bundle.pem"
+fi
+chmod 0444 "$EGRESS_DIR"/*.pem
+
+# The services run under tini, which forwards signals and reaps orphaned
+# processes (PID 1 must; a shell `wait` only reaps its own children).
+exec /usr/bin/tini -s -- /sbin/sb-services "$AGENT_PORT"

@@ -29,6 +29,86 @@ jobs:
       - name: Docker integration and end-to-end tests
         run: pnpm test:docker
 
+  # Real Firecracker microVMs on the runner's KVM. Separate from `check` so a
+  # slow or flaky VM test never blocks lint and unit tests. Builds the guest
+  # images (uploaded as artifacts) and runs the integration test as root.
+  firecracker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FIRECRACKER_VERSION: 1.18.0
+      FIRECRACKER_TGZ_SHA256: 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The images, their Docker layers and a VM's rootfs copy and memory
+      # snapshot need ~15 GB; drop preinstalled toolchains this job never uses.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          sudo apt-get install -y --no-install-recommends nftables
+      # Release tarball, checksum-pinned (the release's own SHA256SUMS is
+      # inside the tarball, so it is checked after the pinned outer sum).
+      - name: Install Firecracker and jailer
+        run: |
+          curl -sSfL -o fc.tgz \
+            "https://github.com/firecracker-microvm/firecracker/releases/download/v${FIRECRACKER_VERSION}/firecracker-v${FIRECRACKER_VERSION}-x86_64.tgz"
+          echo "${FIRECRACKER_TGZ_SHA256}  fc.tgz" | sha256sum --check
+          tar -xzf fc.tgz
+          dir="release-v${FIRECRACKER_VERSION}-x86_64"
+          (cd "$dir" && sha256sum --check --ignore-missing SHA256SUMS)
+          sudo install -m 0755 "$dir/firecracker-v${FIRECRACKER_VERSION}-x86_64" /usr/local/bin/firecracker
+          sudo install -m 0755 "$dir/jailer-v${FIRECRACKER_VERSION}-x86_64" /usr/local/bin/jailer
+          rm -rf fc.tgz "$dir"
+          firecracker --version
+      - name: Build the guest agent
+        run: pnpm --filter '@sb-agent-sandboxes/guest-agent...' build
+      - name: Build guest images
+        run: images/build.sh --browser images/out
+      - name: Smoke-test the browser layer
+        run: docker run --rm --network none sb-guest-browser:build node /opt/sb-browser/smoke.mjs
+      - name: Firecracker integration test
+        run: |
+          sudo groupadd --system --gid 64000 sbfc
+          sudo useradd --system --uid 64000 --gid 64000 --no-create-home --shell /usr/sbin/nologin sbfc
+          sudo mkdir -p /sys/fs/cgroup/sb-firecracker
+          sudo env "PATH=$PATH" \
+            SB_FIRECRACKER_TESTS=1 \
+            SB_FC_FIRECRACKER=/usr/local/bin/firecracker \
+            SB_FC_JAILER=/usr/local/bin/jailer \
+            SB_FC_KERNEL="$PWD/images/out/vmlinux" \
+            SB_FC_ROOTFS="$PWD/images/out/base/rootfs.ext4" \
+            SB_FC_UID=64000 SB_FC_GID=64000 \
+            pnpm --filter @sb-agent-sandboxes/sandbox-firecracker exec vitest run src/firecracker.integration.test.ts
+      # After the test, so its result comes first; uploaded whatever it says.
+      - if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guest-images
+          path: |
+            images/out/manifest.json
+            images/out/vmlinux
+            images/out/base/rootfs.ext4
+            images/out/browser/rootfs.ext4
+          compression-level: 6
+          retention-days: 14
+      - name: Sandbox logs on failure
+        if: failure()
+        run: sudo sh -c 'tail -n 200 /srv/sbfc-it/sandboxes/*/firecracker.log' || true
+
   gitleaks:
     runs-on: ubuntu-latest
     env:
