@@ -1,3 +1,4 @@
+export * from "./egress-gateway.js";
 export * from "./egress-policy.js";
 export * from "./errors.js";
 export * from "./profile.js";
