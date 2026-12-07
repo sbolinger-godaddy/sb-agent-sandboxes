@@ -22,11 +22,19 @@ import { serveConnection } from "@sb-agent-sandboxes/guest-agent";
 export class InProcessProvider implements SandboxProvider {
   /** Every sandbox's guest agent runs in this one directory, standing in for `/workspace`. */
   readonly name = "in-process";
-  readonly capabilities = { pauseResume: false };
+  readonly capabilities: { pauseResume: boolean };
   readonly sandboxes = new Map<string, { dir: string; state: SandboxState }>();
+  /** Every lifecycle call, in order, e.g. `pause ip-1`. */
+  readonly calls: string[] = [];
   created = 0;
 
-  constructor(private readonly root: string) {}
+  /** With `pauseResume`, pause/resume flip the state like a snapshotting substrate. */
+  constructor(
+    private readonly root: string,
+    options: { pauseResume?: boolean } = {},
+  ) {
+    this.capabilities = { pauseResume: options.pauseResume ?? false };
+  }
 
   async create(profile: SandboxProfile): Promise<Sandbox> {
     const id = `ip-${++this.created}`;
@@ -47,13 +55,23 @@ export class InProcessProvider implements SandboxProvider {
       id,
       profile,
       connect: async () => {
+        if (box.state !== "running") throw new Error(`sandbox ${id} is ${box.state}`);
         const [host, guest] = duplexPair();
         serveConnection(guest, { cwd: box.dir });
         return host;
       },
-      pause: () => Promise.reject(new UnsupportedError("pause", this.name)),
-      resume: () => Promise.reject(new UnsupportedError("resume", this.name)),
+      pause: async () => {
+        if (!this.capabilities.pauseResume) throw new UnsupportedError("pause", this.name);
+        this.calls.push(`pause ${id}`);
+        box.state = "paused";
+      },
+      resume: async () => {
+        if (!this.capabilities.pauseResume) throw new UnsupportedError("resume", this.name);
+        this.calls.push(`resume ${id}`);
+        box.state = "running";
+      },
       destroy: async () => {
+        this.calls.push(`destroy ${id}`);
         this.sandboxes.delete(id);
       },
       status: async () => ({ id, state: this.sandboxes.has(id) ? box.state : "destroyed" }),

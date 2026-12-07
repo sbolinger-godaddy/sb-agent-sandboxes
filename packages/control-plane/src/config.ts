@@ -309,6 +309,25 @@ export const ConfigSchema = z
     defaultModel: z.object({ provider: ResourceNameSchema, model: z.string().min(1) }),
     /** Working directory of the agent inside the sandbox. */
     workdir: z.string().startsWith("/").default("/workspace"),
+    /**
+     * The idle scheduler (PLAN.md "Lifecycle"): pause a sandbox after
+     * `timeoutSeconds` without agent activity or user input (a profile's
+     * `idleTimeoutSeconds` overrides it), delete it after `deleteAfterSeconds`
+     * paused. Needs a substrate with pause/resume (Firecracker); on Docker it
+     * never pauses anything.
+     */
+    idle: z
+      .object({
+        enabled: z.boolean().default(true),
+        timeoutSeconds: z.number().int().positive().default(600),
+        deleteAfterSeconds: z
+          .number()
+          .int()
+          .positive()
+          .default(7 * 24 * 3600),
+        checkIntervalSeconds: z.number().int().min(1).max(3600).default(30),
+      })
+      .prefault({}),
   })
   .superRefine((config, ctx) => {
     const unique = (names: string[], path: string) => {

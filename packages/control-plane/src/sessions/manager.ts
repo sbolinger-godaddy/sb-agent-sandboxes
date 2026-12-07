@@ -31,6 +31,7 @@ import {
   sandboxAgentExtension,
 } from "../agent/extension.js";
 import type { Logger } from "../log.js";
+import { IdleScheduler, type IdleSchedulerOptions } from "./idle.js";
 import { SandboxPool } from "./sandboxes.js";
 import { type SessionRecord, SessionsDoc } from "./store.js";
 
@@ -71,16 +72,32 @@ export interface SessionManagerOptions {
   logger: Logger;
   /** Shell for `bash` tool commands inside the sandbox. Default `["bash", "-c"]`. */
   shell?: readonly string[];
-  /** Clock for activity timestamps (the idle scheduler's input). Default `Date.now`. */
+  /** Clock for activity timestamps and the idle scheduler. Default `Date.now`. */
   now?: () => number;
+  /** Pause idle sandboxes and delete long-paused ones (`idle.ts`). Off when absent. */
+  idle?: IdleSchedulerOptions;
 }
 
 export class SessionManager {
+  /** Present when `options.idle` is set. */
+  readonly idle: IdleScheduler | undefined;
+
   private constructor(
     readonly harness: Harness,
     private readonly pool: SandboxPool,
     private readonly options: SessionManagerOptions,
-  ) {}
+  ) {
+    this.idle = options.idle
+      ? new IdleScheduler(options.idle, {
+          sessions: this,
+          pool,
+          profiles: new Map(options.profiles.map((p) => [p.name, p])),
+          pauseResume: options.sandboxProvider.capabilities.pauseResume,
+          logger: options.logger,
+          ...(options.now ? { now: options.now } : {}),
+        })
+      : undefined;
+  }
 
   static async open(options: SessionManagerOptions): Promise<SessionManager> {
     const registry = createRegistry();
@@ -97,6 +114,7 @@ export class SessionManager {
       workdir: options.workdir,
       logger: options.logger,
       ...(options.shell ? { shell: options.shell } : {}),
+      ...(options.now ? { now: options.now } : {}),
     });
     const storage = await openNodeSqliteStorage(options.databasePath);
     harness = await Harness.open(
@@ -121,6 +139,7 @@ export class SessionManager {
     );
     const manager = new SessionManager(harness, pool, options);
     harness.resume();
+    manager.idle?.start();
     return manager;
   }
 
@@ -227,6 +246,7 @@ export class SessionManager {
 
   /** Closes guest connections and the database. Sandboxes are left running for the next process. */
   async close(): Promise<void> {
+    await this.idle?.stop();
     await this.pool.close();
     await this.harness.close(ctx);
   }

@@ -168,3 +168,14 @@ describe("api.auth", () => {
     expect(bad.success).toBe(false);
   });
 });
+
+describe("idle", () => {
+  it("defaults to pausing after 10 minutes and deleting after 7 days", () => {
+    expect(parseConfig(base, "/etc/sb").idle).toEqual({
+      enabled: true,
+      timeoutSeconds: 600,
+      deleteAfterSeconds: 604_800,
+      checkIntervalSeconds: 30,
+    });
+  });
+});

@@ -11,7 +11,6 @@ describe("SandboxProfileSchema", () => {
       cpu: 2,
       memoryMb: 4096,
       egressPolicy: "default",
-      idleTimeoutSeconds: 1800,
     });
   });
 

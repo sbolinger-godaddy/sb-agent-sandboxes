@@ -184,6 +184,15 @@ export async function startControlPlane(
       profiles: config.profiles,
       workdir: config.workdir,
       logger,
+      ...(config.idle.enabled
+        ? {
+            idle: {
+              timeoutSeconds: config.idle.timeoutSeconds,
+              deleteAfterSeconds: config.idle.deleteAfterSeconds,
+              checkIntervalMs: config.idle.checkIntervalSeconds * 1000,
+            },
+          }
+        : {}),
     });
   } catch (error) {
     await egress?.close();

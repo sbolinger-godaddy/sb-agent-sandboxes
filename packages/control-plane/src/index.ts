@@ -13,6 +13,7 @@ export * from "./providers/index.js";
 export * from "./sandbox/execution-env.js";
 export * from "./sandbox/guest-channel.js";
 export * from "./serve.js";
+export * from "./sessions/idle.js";
 export * from "./sessions/manager.js";
 export * from "./sessions/sandboxes.js";
 export * from "./sessions/store.js";
