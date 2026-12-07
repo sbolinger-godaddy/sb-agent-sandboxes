@@ -90,3 +90,41 @@ describe("config", () => {
     expect(JSON.stringify(parsed)).not.toContain("sk-inline");
   });
 });
+
+describe("firecracker sandbox config", () => {
+  const firecracker = {
+    type: "firecracker",
+    kernelPath: "/srv/sb/vmlinux",
+    images: { "node:22-bookworm-slim": "/srv/sb/base/rootfs.ext4" },
+    uid: 64000,
+    gid: 64000,
+  } as const;
+
+  it("applies binary defaults and keeps the state dir under the control plane's", () => {
+    const config = parseConfig({ ...base, sandbox: firecracker }, "/etc/sb");
+    expect(config.sandbox).toEqual({
+      ...firecracker,
+      firecrackerBinary: "/usr/local/bin/firecracker",
+      jailerBinary: "/usr/local/bin/jailer",
+      requireEgressToken: false,
+      console: false,
+    });
+  });
+
+  it("requires a root filesystem for every profile image", () => {
+    const result = ConfigSchema.safeParse({ ...base, sandbox: { ...firecracker, images: {} } });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toMatch(/has no root filesystem/);
+  });
+
+  it("refuses relative host paths and root ids", () => {
+    for (const sandbox of [
+      { ...firecracker, kernelPath: "vmlinux" },
+      { ...firecracker, images: { "node:22-bookworm-slim": "rootfs.ext4" } },
+      { ...firecracker, uid: 0 },
+      { ...firecracker, stateDir: "./fc" },
+    ]) {
+      expect(ConfigSchema.safeParse({ ...base, sandbox }).success).toBe(false);
+    }
+  });
+});

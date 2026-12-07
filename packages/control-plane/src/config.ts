@@ -123,14 +123,15 @@ const EgressConfigSchema = z
     /** CA key and certificate, audit log. Default `<stateDir>/egress`. */
     stateDir: z.string().min(1).optional(),
     /**
-     * Where per-sandbox broker listeners bind, and how relay containers reach
-     * them. Default: the uplink network's gateway on Linux, loopback via
-     * `host.docker.internal` on Docker Desktop.
+     * Docker only: where per-sandbox broker listeners bind, and how relay
+     * containers reach them. Default: the uplink network's gateway on Linux,
+     * loopback via `host.docker.internal` on Docker Desktop. Firecracker
+     * listeners always bind the host side of each VM's tap.
      */
     listen: z.object({ host: z.string().min(1), hostFromContainers: z.string().min(1) }).optional(),
-    /** Image for the per-sandbox relay container; must provide `node` >= 22. */
+    /** Docker only: image for the per-sandbox relay container; must provide `node` >= 22. */
     relayImage: z.string().min(1).optional(),
-    /** Docker network relays use to reach the broker. Default `sb-egress-uplink`. */
+    /** Docker only: network relays use to reach the broker. Default `sb-egress-uplink`. */
     uplinkNetwork: z.string().min(1).optional(),
     /** Cache secret values in memory for up to this long. Default 0: fetch per request. */
     secretCacheMs: z.number().int().min(0).max(MAX_SECRET_CACHE_MS).default(0),
@@ -139,12 +140,45 @@ const EgressConfigSchema = z
   })
   .prefault({});
 
+const AbsolutePathSchema = z.string().startsWith("/", "must be an absolute path");
+
+/**
+ * The production substrate (docs/firecracker.md). Paths are host paths and
+ * must be absolute: they are handed to jailer, which runs as root.
+ */
+const FirecrackerSandboxSchema = z.object({
+  type: z.literal("firecracker"),
+  /** Uncompressed guest kernel (`images/out/vmlinux`). */
+  kernelPath: AbsolutePathSchema,
+  /** Root filesystem for each profile `image` name, e.g. `{ "base": "/srv/sb/images/base/rootfs.ext4" }`. */
+  images: z.record(z.string().min(1), AbsolutePathSchema),
+  firecrackerBinary: AbsolutePathSchema.default("/usr/local/bin/firecracker"),
+  jailerBinary: AbsolutePathSchema.default("/usr/local/bin/jailer"),
+  /** Unprivileged ids jailer drops each VM to; never 0. */
+  uid: z.number().int().min(1),
+  gid: z.number().int().min(1),
+  /**
+   * Jails, root filesystems and snapshots. Must be absolute and short (the
+   * jail's Unix socket paths must fit in 107 bytes). Default `<stateDir>/firecracker`.
+   */
+  stateDir: AbsolutePathSchema.optional(),
+  /** IPv4 pool carved into one /30 per sandbox. Default `198.18.0.0/16`. */
+  addressPool: z.string().min(1).optional(),
+  /** cgroup v2 parent for VM limits; `null` disables cgroup limits. Default `sb-firecracker`. */
+  cgroupParent: z.string().min(1).nullable().optional(),
+  /** Also require the broker's relay token on the tap listener (belt and braces). Default false. */
+  requireEgressToken: z.boolean().default(false),
+  /** Guest kernel console in each sandbox's log. Default false. */
+  console: z.boolean().default(false),
+});
+
 const SandboxProviderSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("docker"),
     network: z.string().min(1).optional(),
     connectMode: z.enum(["auto", "socket", "exec"]).optional(),
   }),
+  FirecrackerSandboxSchema,
 ]);
 
 export const ConfigSchema = z
@@ -215,6 +249,18 @@ export const ConfigSchema = z
       config.egressPolicies.map((p) => p.name),
       "egressPolicies",
     );
+    if (config.sandbox.type === "firecracker") {
+      const images = config.sandbox.images;
+      for (const profile of config.profiles) {
+        if (!images[profile.image]) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["sandbox", "images"],
+            message: `profile ${profile.name} uses image ${profile.image}, which has no root filesystem`,
+          });
+        }
+      }
+    }
     const injects = config.egressPolicies.some((p) => p.rules.some((r) => r.inject));
     if (config.egress.enabled && injects && !config.secrets) {
       ctx.addIssue({
@@ -230,6 +276,7 @@ export type ConfigInput = z.input<typeof ConfigSchema>;
 
 /** Config after `parseConfig`: every path absolute, `egress.stateDir` filled in. */
 export type ResolvedConfig = Config & { egress: Config["egress"] & { stateDir: string } };
+export type FirecrackerSandboxConfig = z.infer<typeof FirecrackerSandboxSchema>;
 
 /** Parses config, resolving relative paths against `baseDir` (the config file's directory). */
 export function parseConfig(raw: unknown, baseDir: string): ResolvedConfig {
