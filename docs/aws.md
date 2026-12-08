@@ -36,7 +36,7 @@ Secret *values* live only in Secrets Manager. `cdk synth` with `infra/config/exa
 | `<name>-network` | VPC with private subnets in the configured AZs, plus the one small public subnet per AZ that NAT needs (nothing else ever goes in it, and it assigns no public IPs). One NAT gateway. An S3 gateway endpoint, and interface endpoints for SSM, SSM messages, EC2 messages, Secrets Manager, CloudWatch Logs and STS in the host's AZ. Flow logs on all traffic. |
 | `<name>-storage` | Artifact bucket (guest images, control plane bundle, host config; versioned), snapshot bucket (for offloaded paused sandboxes; see [below](#snapshots-and-the-snapshot-bucket)), an access-log bucket. Every bucket has SSE-S3, public access blocked, TLS only and lifecycle rules, and is retained on stack deletion. Log groups `/<name>/control-plane` and `/<name>/egress-audit` with the configured retention. |
 | `<name>-secrets` | One **empty** Secrets Manager secret per name in `secrets.names`, at `<prefix>/<NAME>`. You put the values. |
-| `<name>-host` | The instance, its XFS state volume, the least-privilege instance role, the operator policy, and two SSM documents: `<name>-api-port-forward` (the client path) and `<name>-update-host` (re-run the bootstrap). |
+| `<name>-host` | The instance, its XFS state volume, the least-privilege instance role, the operator policy, and two SSM documents: `<name>-api-port-forward` (the client path) and `<name>-update-host` (the bootstrap, run by an association on registration and on every change). |
 
 ### Network: one NAT, plus endpoints for AWS APIs
 
@@ -54,7 +54,7 @@ Endpoints are placed in the host's AZ only, since each costs about $7/month per 
 - **No public IP, no key pair, no inbound security group rule.** Outbound is HTTPS and HTTP only. Operators use SSM Session Manager.
 - **IMDSv2 required, hop limit 1.** A token request from anything a hop away (a VM, a container) never gets an answer. The Firecracker firewall already drops all forwarding, so this is a second layer.
 - **The state volume** is a separate gp3 EBS volume (size, IOPS and throughput from config), encrypted and **retained** when the stack is deleted. The bootstrap formats it **XFS with reflinks**, only if it is blank (it never reformats a volume holding sandboxes), and mounts it at `/srv/sb`. Each sandbox's root filesystem copy is then a reflink instead of a ~1.2 GB copy (PR 4 review).
-- **The bootstrap** (`infra/assets/bootstrap.sh`, from user data on first boot, then from `<name>-update-host`) is idempotent. It installs nftables, iproute and the CloudWatch agent from the distro, and Node.js and Firecracker + jailer from upstream, each checked against the SHA-256 in `infra/src/versions.ts` (Firecracker's release `SHA256SUMS` too). It creates the `sbfc` uid/gid (64000) and the `sb-firecracker` cgroup, and pulls the guest images, checking each against `manifest.json`. It pulls the control plane bundle and config, then runs `sb serve` as the `sb` systemd service.
+- **The bootstrap** (`infra/assets/bootstrap.sh`) is idempotent and lives in the `<name>-update-host` SSM document, not in user data. User data is a fixed stub: changing it would make CloudFormation stop and start the host, killing every VM, and cloud-init would not re-run it anyway. A State Manager association runs the document's latest version when the host first registers with SSM and again whenever a deploy changes it. A deploy that bumps a pinned version therefore rolls it out without restarting the instance (only `sb.service` restarts; VMs keep running). It installs nftables, iproute and the CloudWatch agent from the distro, and Node.js and Firecracker + jailer from upstream, each checked against the SHA-256 in `infra/src/versions.ts` (Firecracker's release `SHA256SUMS` too). It creates the `sbfc` uid/gid (64000) and the `sb-firecracker` cgroup, and pulls the guest images, checking each against `manifest.json`. It pulls the control plane bundle and config, then runs `sb serve` as the `sb` systemd service.
 - **Logs.** The control plane's log goes to `/<name>/control-plane`. The egress audit log (`/srv/sb/state/egress/egress-audit.jsonl`) is shipped by the CloudWatch agent to `/<name>/egress-audit`, a group of its own with its own retention. Both files are rotated daily on the host.
 
 ### The instance role
@@ -105,7 +105,7 @@ pnpm cdk bootstrap aws://<account>/<region>      # once per account and region
 pnpm cdk deploy --all -c config=config/prod.local.json -c deploy=true
 ```
 
-The deploy prints `HostInstanceId` and `ArtifactBucket`. The first boot's bootstrap stops early because the artifact bucket is still empty; step 6 runs it again.
+The deploy prints `HostInstanceId` and `ArtifactBucket`. The association's first run of the bootstrap fails because the artifact bucket is still empty; step 6 runs it again.
 
 ### 3. Fill the secrets
 
@@ -142,7 +142,7 @@ The images can also come from CI: the `firecracker` job uploads them as the `gue
 
 Start from `infra/config/sb.config.host.example.json` (Firecracker, Secrets Manager, SigV4, the XFS paths) and keep the real file out of the repository, for example as `infra/config/sb.config.prod.local.json`:
 
-- `api.auth.allow`: your operator role ARNs (the same ones as `access.operatorPrincipals`). `api.auth.region`: your region.
+- `api.auth.allow`: your operator role ARNs (the same ones as `access.operatorPrincipals`). `api.auth.region`: your region. Sessions belong to each person's assumed-role session (`bindTo: "session"`, the default), so people sharing a role or permission set do not see each other's sessions.
 - `secrets.prefix`: the infra config's `secrets.prefix`, or its `name`.
 - `egressPolicies`: replace `/your-org/` with your organization.
 - `providers` / `defaultModel`: yours. A `sigv4-gateway` provider takes `format` (`openai-compatible` or `bedrock`), `baseUrl`, `region` and optionally `assumeRoleArn`; see [control-plane.md](control-plane.md#llm-providers).
@@ -159,7 +159,7 @@ instance=$(aws cloudformation describe-stacks --stack-name sb-host \
 aws ssm send-command --document-name sb-update-host --instance-ids "$instance"
 ```
 
-This runs the bootstrap: it formats and mounts the state volume (first time only), installs pinned software, verifies and installs the images, and (re)starts `sb.service`. Use the same command to roll out a new bundle, new images or a new config. The bootstrap log is `/var/log/sb-bootstrap.log` on the host, and the control plane's log streams to `/<name>/control-plane`.
+This runs the bootstrap: it formats and mounts the state volume (first time only), installs pinned software, verifies and installs the images, and (re)starts `sb.service`. Use the same command to roll out a new bundle, new images or a new config (a CDK deploy that changes the script or pinned versions runs it on its own). The bootstrap log is `/var/log/sb-bootstrap.log` on the host, and the control plane's log streams to `/<name>/control-plane`.
 
 ### 7. Start a session through the SSM port-forward
 
@@ -176,9 +176,9 @@ sb send 1 "clone your-org/repo and run its tests"
 sb ls
 ```
 
-The port-forward document has a fixed target port, so it cannot reach anything on the host except the API. SSM authorizes the session (the operator policy), and the API independently authorizes every request (`SigV4Authenticator`, [auth.md](auth.md)). Each needs your AWS principal, and sessions belong to your role.
+The port-forward document has a fixed target port, so it cannot reach anything on the host except the API. SSM authorizes the session (the operator policy), and the API independently authorizes every request (`SigV4Authenticator`, [auth.md](auth.md)). Each needs your AWS principal, and sessions belong to you: your assumed-role session, not the whole role.
 
-Open a shell on the host for debugging with `aws ssm start-session --target "$instance"`. The operator policy does not grant this by default; add `ssm:StartSession` on the `SSM-SessionManagerRunShell` document for principals that should have it.
+**Shell access is not granted.** The operator policy allows `StartSession` only with the port-forward document, under the condition `ssm:SessionDocumentAccessCheck`. Without that condition, permission to start a session on the instance implicitly grants AWS's default shell document, which here is a root shell on the host with access to every conversation and the instance role. Give shell access (`ssm:StartSession` on `document/SSM-SessionManagerRunShell` and the instance) only to principals who should be host administrators.
 
 ## The access path, and the upgrade
 

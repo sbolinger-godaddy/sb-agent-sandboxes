@@ -52,7 +52,10 @@ export class MtlsAuthenticator implements Authenticator {
     const cert = socket.getPeerCertificate();
     if (!cert?.raw || cert.raw.length === 0) return undefined;
     const now = this.now();
-    if (now < Date.parse(cert.valid_from) || now > Date.parse(cert.valid_to)) return undefined;
+    const from = Date.parse(cert.valid_from);
+    const to = Date.parse(cert.valid_to);
+    // An unparseable date must fail closed (NaN compares false both ways).
+    if (!Number.isFinite(from) || !Number.isFinite(to) || now < from || now > to) return undefined;
     const fingerprint = createHash("sha256").update(cert.raw).digest();
     let allowed = false;
     for (const entry of this.allowed) allowed = timingSafeEqual(fingerprint, entry) || allowed;

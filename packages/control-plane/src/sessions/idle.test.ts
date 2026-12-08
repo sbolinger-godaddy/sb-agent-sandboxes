@@ -186,6 +186,21 @@ describe("IdleScheduler", () => {
     expect((await submission.wait(BACKGROUND_CONTEXT)).status).toBe("done");
   });
 
+  it("starts the delete clock for a sandbox that is already not running, then frees it", async () => {
+    manager = await open();
+    const { id } = await manager.create(OWNER, "base");
+    await run(id, "go");
+    // The host was stopped, or the control plane crashed between pause and commit.
+    const box = provider.sandboxes.get("ip-1") as { state: string };
+    box.state = "stopped";
+    now += 10 * MIN;
+    expect(await tick()).toEqual({ paused: [], deleted: [] });
+    expect((await record(id))?.pausedAt).toBe(now);
+    now += 7 * DAY;
+    expect((await tick()).deleted).toEqual([id]);
+    expect(provider.sandboxes.size).toBe(0);
+  });
+
   it("does nothing for providers without pause/resume", async () => {
     manager = await open(false);
     const { id } = await manager.create(OWNER, "base");

@@ -7,7 +7,7 @@ PLAN.md's rule is "no company SSO, no passwords". The API accepts a whitelisted 
 | `api.auth.type` | Principal | Use it for |
 |---|---|---|
 | `token` (default) | `operator` | Local development. One token in `<stateDir>/api-token` (mode 0600). |
-| `sigv4` | The caller's IAM role ARN (any session of it), or IAM user ARN | The AWS deployment: operators use their own AWS credentials. |
+| `sigv4` | The caller's assumed-role session ARN (the person), or IAM user ARN | The AWS deployment: operators use their own AWS credentials. |
 | `mtls` | `cert:sha256:<fingerprint>` | Clients without AWS credentials, such as a desktop app holding a client certificate. |
 
 Whichever scheme is configured, the API still binds to loopback only. On AWS, clients reach it through an SSM port-forward (see [aws.md](aws.md)). The authenticator is the second, independent check.
@@ -54,14 +54,14 @@ The token is only the presigned query string: `Action`, `Version`, the `X-Amz-*`
    If the client signed different values, the request the server sends to STS has a different canonical form, and STS answers `SignatureDoesNotMatch`.
 4. **Expiry of at most 60 s.** `X-Amz-Expires` ≤ 60, and `X-Amz-Date` must be within `maxClockSkewSeconds` (default 30) of the server's clock: neither too old nor in the future. These checks run before STS is called.
 5. **Region**: the credential scope must name the configured region.
-6. **Replay protection.** Each signature is accepted once and kept in a cache until it would have expired anyway. The cache is bounded (10,000 entries by default). When it is full of live entries the authenticator **fails closed** (`replay_cache_full`) rather than forgetting a live signature.
+6. **Replay protection.** Each signature is accepted once and kept in a cache until it would have expired anyway. A signature is reserved while STS checks it, so a concurrent replay is refused, and it is kept only if STS accepted it. Forged tokens are free to make and must not be able to fill the cache. The cache is bounded (10,000 entries by default), and STS calls in flight are capped (32). Past either limit the authenticator **fails closed** (`replay_cache_full`, `busy`) rather than forgetting a live signature.
 7. **The allowlist** (`api.auth.allow`) has no wildcards and never accepts the account root. Each entry is one of:
    - `arn:aws:iam::<acct>:role/<path/>Name`: any session of that role. STS reports sessions as `arn:aws:sts::<acct>:assumed-role/Name/<session>`, without the role's path, so the match is on account and role name. Role names are unique within an account regardless of path.
    - `arn:aws:iam::<acct>:user/<path/>name`: that IAM user.
    - `arn:aws:sts::<acct>:assumed-role/Name/<session>`: one session only.
 
    Comparisons hash both sides and use `timingSafeEqual` over every entry, so timing does not reveal which entry matched.
-8. **Principal id.** For a role session it is the role ARN, so all of an operator's sessions (`aws sso login` today, again tomorrow) own the same sessions. Federated users and anything else STS might return are refused.
+8. **Principal id.** It is the caller's own ARN: the IAM user, or the exact assumed-role session `arn:aws:sts::<acct>:assumed-role/Name/<session>`. Two people who assume the same role (for example the same IAM Identity Center permission set) are therefore different principals and cannot see each other's sessions. IAM Identity Center sets the session name to the user's name, so a person keeps their sessions across logins. With a role you assume yourself, use a stable `--role-session-name`, or your sessions change owner with it. `bindTo: "role"` instead binds sessions to the role, shared by everyone who can assume it. A caller admitted by its own user or session entry is always bound to that ARN. Federated users and anything else STS might return are refused.
 
 Rejections are logged with a fixed reason (`expired`, `replayed`, `not_allowed`, `sts_rejected`, ...). The token and STS's response body are never logged.
 
@@ -70,7 +70,7 @@ Rejections are logged with a fixed reason (`expired`, `replayed`, `not_allowed`,
 - *A stolen token* is good for one request, to one method and path, on this API only, for under a minute. It contains no secret key, only the access key id, the session token if any, and one signature.
 - *A malicious client* cannot choose which identity STS reports: the identity is whoever signed.
 - *The server* holds no credential of the client and calls only the configured STS endpoint.
-- Not covered: a compromised operator machine (out of scope in PLAN.md), and a compromised STS endpoint configuration (operator-controlled config).
+- Not covered: a compromised operator machine (out of scope in PLAN.md), and a compromised STS endpoint configuration (operator-controlled config). The token binds the method and path but not the body. That is fine on loopback behind SSM; an exposed listener (the NLB upgrade in [aws.md](aws.md)) should add a body hash to the signed headers.
 
 ### Client side
 
@@ -84,6 +84,7 @@ Config:
     "type": "sigv4",
     "region": "us-east-1",
     "allow": ["arn:aws:iam::<account>:role/<operator-role>"],
+    "bindTo": "session",
     "stsEndpoint": "https://sts.us-east-1.amazonaws.com"
   }
 }

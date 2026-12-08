@@ -114,6 +114,8 @@ export class AwsSecretsManagerSecretBackend implements SecretBackend {
 
     const bytes = await this.fetch(name);
     if (this.ttlMs > 0) {
+      // A concurrent get may have cached a copy meanwhile; zero it first.
+      this.evict(name);
       this.cache.set(name, { bytes: Uint8Array.from(bytes), expiresAt: now + this.ttlMs });
     }
     return bytes;

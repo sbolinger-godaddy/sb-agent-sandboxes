@@ -113,7 +113,17 @@ export class SandboxPool {
       const record = await this.record(sessionId);
       if (!record?.sandbox || record.archived || record.pausedAt !== null) return false;
       const sandbox = this.slots.get(sessionId)?.sandbox ?? (await this.attach(record));
-      if (!sandbox || (await sandbox.status()).state !== "running") return false;
+      const state = sandbox ? (await sandbox.status()).state : "destroyed";
+      if (state === "paused" || state === "stopped" || state === "destroyed") {
+        // Already not running (a crash between pause and commit, or the
+        // host was stopped): start the delete clock now, so retire() frees
+        // it after `deleteAfter` instead of never.
+        await this.update(sessionId, (session) => {
+          session.pausedAt = this.now;
+        });
+        return false;
+      }
+      if (!sandbox || state !== "running") return false;
       if (!(await stillIdle())) return false;
       await this.dropChannel(sessionId);
       await sandbox.pause();
@@ -125,8 +135,8 @@ export class SandboxPool {
   }
 
   /**
-   * Deletes the session's paused sandbox (freeing its disk, snapshot and
-   * address slot) and clears the binding. The conversation stays; the next
+   * Deletes the session's paused (or dead) sandbox (freeing its disk,
+   * snapshot and address slot) and clears the binding. The conversation stays; the next
    * guest connection creates a fresh sandbox with the "recreated" note.
    */
   async retire(sessionId: string): Promise<boolean> {

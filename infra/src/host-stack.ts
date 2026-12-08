@@ -41,8 +41,8 @@ export interface HostStackProps extends StackProps {
   secretPrefix: string;
 }
 
-/** IAM policy variable (not a JS template): the caller's own SSM sessions. */
-const AWS_USERID_SESSIONS = ["$", "{aws:userid}-*"].join("");
+/** IAM policy variable (not a JS template): the caller's user id. */
+const AWS_USERID = ["$", "{aws:userid}"].join("");
 
 /** The API's port on the host's loopback; SSM port-forwarding targets it. */
 export const API_PORT = 7878;
@@ -96,7 +96,11 @@ export class HostStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
-    const userData = ec2.UserData.forLinux();
+    // Everything that changes over time (the script, pinned versions,
+    // paths) lives in the update-host document, which the association below
+    // runs. User data stays a fixed stub: changing user data on a running
+    // instance makes CloudFormation stop and start it (killing every VM),
+    // and cloud-init would not re-run it anyway.
     const env: Record<string, string> = {
       SB_ARTIFACT_BUCKET: names.artifactBucket,
       SB_REGION: this.region,
@@ -119,20 +123,11 @@ export class HostStack extends Stack {
       SB_KEY_MANIFEST: ARTIFACT_KEYS.manifest,
       SB_KEY_HOST_CONFIG: ARTIFACT_KEYS.hostConfig,
     };
-    const envFile = Object.entries(env)
-      .map(([k, v]) => `${k}=${v}`)
-      .join("\n");
+    const userData = ec2.UserData.forLinux();
     userData.addCommands(
-      "set -euo pipefail",
-      "install -d -m 0700 /etc/sb /opt/sb",
-      `cat > /etc/sb/bootstrap.env <<'ENV'\n${envFile}\nENV`,
-      `cat > /opt/sb/bootstrap.sh <<'SB_BOOTSTRAP'\n${BOOTSTRAP}SB_BOOTSTRAP`,
-      "chmod 0700 /opt/sb/bootstrap.sh",
-      // The artifacts may not be uploaded yet on the very first boot; the
-      // update document runs the same script once they are.
-      "set -a; . /etc/sb/bootstrap.env; set +a; /opt/sb/bootstrap.sh || echo 'sb-bootstrap failed; run the update-host SSM document after uploading artifacts'",
+      "# sb sandbox host: configured by the update-host SSM document (see docs/aws.md).",
+      "systemctl enable --now amazon-ssm-agent",
     );
-
     const launchTemplate = new ec2.CfnLaunchTemplate(this, "HostLaunchTemplate", {
       launchTemplateData: {
         metadataOptions: {
@@ -191,7 +186,7 @@ export class HostStack extends Stack {
       device: "/dev/sdf",
     });
 
-    this.ssmDocuments(config);
+    this.ssmDocuments(config, env);
     this.operatorPolicy(config);
 
     new CfnOutput(this, "HostInstanceId", { value: this.instance.ref });
@@ -248,7 +243,9 @@ export class HostStack extends Stack {
     });
     // The CloudWatch agent ships the two log files to their own groups.
     for (const group of [names.controlPlaneLogGroup, names.auditLogGroup]) {
-      allow(["logs:DescribeLogStreams"], [`${logGroup(group)}:*`]);
+      // Both spellings of the group ARN: AWS is moving this action to the
+      // plain ARN (without ':*').
+      allow(["logs:DescribeLogStreams"], [logGroup(group), `${logGroup(group)}:*`]);
       allow(["logs:CreateLogStream", "logs:PutLogEvents"], [`${logGroup(group)}:log-stream:*`]);
       wildcards.push(
         {
@@ -307,26 +304,49 @@ export class HostStack extends Stack {
   }
 
   /** `<name>-update-host` (re-run the bootstrap) and `<name>-api-port-forward` (the client path). */
-  private ssmDocuments(config: InfraConfig): void {
+  private ssmDocuments(config: InfraConfig, env: Record<string, string>): void {
     const names = resourceNames(config);
-    new ssm.CfnDocument(this, "UpdateHostDocument", {
+    const envFile = Object.entries(env)
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n");
+    const update = new ssm.CfnDocument(this, "UpdateHostDocument", {
       name: names.updateHostDocument,
       documentType: "Command",
+      // A changed script or env becomes a new version, never a replacement.
+      updateMethod: "NewVersion",
       content: {
         schemaVersion: "2.2",
         description:
-          "Re-run the sandbox host bootstrap: pull the control plane bundle, images and config from the artifact bucket and restart the control plane.",
+          "Configure the sandbox host: install pinned software, pull the control plane bundle, images and config from the artifact bucket, and (re)start the control plane. Idempotent.",
         mainSteps: [
           {
             action: "aws:runShellScript",
             name: "bootstrap",
             inputs: {
               timeoutSeconds: "3600",
-              runCommand: ["set -a; . /etc/sb/bootstrap.env; set +a; /opt/sb/bootstrap.sh"],
+              runCommand: [
+                "set -euo pipefail",
+                "install -d -m 0700 /etc/sb /opt/sb",
+                `cat > /etc/sb/bootstrap.env <<'ENV'\n${envFile}\nENV`,
+                `cat > /opt/sb/bootstrap.sh <<'SB_BOOTSTRAP'\n${BOOTSTRAP}SB_BOOTSTRAP`,
+                "chmod 0700 /opt/sb/bootstrap.sh",
+                "set -a; . /etc/sb/bootstrap.env; set +a; exec /opt/sb/bootstrap.sh",
+              ],
             },
           },
         ],
       },
+    });
+    // Runs the latest document version when the host first registers with
+    // SSM and whenever a deploy changes the document. The first run fails
+    // until the artifacts are uploaded; `aws ssm send-command` re-runs it.
+    new ssm.CfnAssociation(this, "UpdateHostAssociation", {
+      name: update.ref,
+      documentVersion: "$LATEST",
+      targets: [{ key: "InstanceIds", values: [this.instance.ref] }],
+      associationName: `${config.name}-configure-host`,
+      maxConcurrency: "1",
+      maxErrors: "0",
     });
     // Port forwarding to the API on the host's loopback only: the target
     // host is fixed, so this document cannot be used to reach anything else.
@@ -382,26 +402,27 @@ export class HostStack extends Stack {
         .map((arn) => iam.User.fromUserArn(this, `Operator${nameOf(arn)}`, arn)),
       description: "sb-agent-sandboxes operators: port-forward to the control plane API over SSM",
       statements: [
+        // SessionDocumentAccessCheck: without it, permission to start a
+        // session on the instance implicitly grants the default
+        // SSM-SessionManagerRunShell document, i.e. a root shell on the host.
+        // With it, only documents listed here can be used.
         new iam.PolicyStatement({
           actions: ["ssm:StartSession"],
           resources: [instanceArn, documentArn(names.portForwardDocument)],
+          conditions: { BoolIfExists: { "ssm:SessionDocumentAccessCheck": "true" } },
         }),
         new iam.PolicyStatement({
           actions: ["ssm:SendCommand"],
           resources: [instanceArn, documentArn(names.updateHostDocument)],
         }),
+        // AWS's documented end-user pattern: only sessions the caller started
+        // (the session-id tag is the caller's aws:userid, for users and role sessions).
         new iam.PolicyStatement({
-          actions: ["ssm:TerminateSession", "ssm:ResumeSession"],
-          resources: [
-            Arn.format(
-              {
-                service: "ssm",
-                resource: "session",
-                resourceName: AWS_USERID_SESSIONS,
-              },
-              this,
-            ),
-          ],
+          actions: ["ssm:TerminateSession", "ssm:ResumeSession", "ssmmessages:OpenDataChannel"],
+          resources: [Arn.format({ service: "ssm", resource: "session", resourceName: "*" }, this)],
+          conditions: {
+            StringEquals: { "ssm:resourceTag/aws:ssmmessages:session-id": AWS_USERID },
+          },
         }),
       ],
     });
@@ -409,7 +430,7 @@ export class HostStack extends Stack {
       {
         id: "AwsSolutions-IAM5",
         reason:
-          "Operators may end or resume only their own SSM sessions; session ids are '<caller user id>-<random>', so the ARN needs the aws:userid policy-variable pattern AWS documents.",
+          "Session ids are random, so session/* is required; the statement is conditioned on the AWS-supplied aws:ssmmessages:session-id tag equalling the caller's aws:userid (AWS's documented end-user policy), so operators reach only their own sessions.",
       },
     ]);
   }

@@ -180,6 +180,22 @@ describe("SessionManager", () => {
     expect(context.messages.length).toBeGreaterThan(0);
   });
 
+  it("refuses a message sent while the session is being archived", async () => {
+    const m = manager as SessionManager;
+    const session = await m.create(OWNER, "base");
+    await sendAndCollect(m, session.id, "go");
+    const archiving = m.archive(OWNER, session.id);
+    const racing = m.send(OWNER, session.id, "late").then(
+      () => "admitted",
+      (e: Error) => e.message,
+    );
+    await archiving;
+    // Whichever way the race goes, no sandbox survives the archive.
+    expect(["admitted", `session ${session.id} is archived`]).toContain(await racing);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(provider.sandboxes.size).toBe(0);
+  });
+
   it("rejects unknown profiles and sessions", async () => {
     const m = manager as SessionManager;
     await expect(m.create(OWNER, "nope")).rejects.toThrow(/unknown profile/);

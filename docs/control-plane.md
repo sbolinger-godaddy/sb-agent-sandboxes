@@ -58,7 +58,9 @@ PLAN.md lifecycle steps 3 to 5, in `sessions/idle.ts`, started by `sb serve` (co
 | The next tool call needs the sandbox | `resume()`: processes, files and dev servers intact. |
 | Paused for `idle.deleteAfterSeconds` (default 7 days) | `destroy()` it, which frees the snapshot, the root filesystem and the Firecracker address slot, and clear the binding. The conversation stays. The next tool call creates a fresh sandbox and tells the agent its working copy was recreated, exactly as for a vanished sandbox. |
 
-"Activity" is user input (a message or an answer) or a run in progress. A run parked on `ask_user` is waiting for the operator, so it counts as idle: its sandbox can be paused, and the question survives because it lives in the conversation, not the VM.
+"Activity" is user input (a message or an answer) or a run in progress. A run parked on `ask_user` with no other tool call unfinished is waiting for the operator, so it counts as idle: its sandbox can be paused, and the question survives because it lives in the conversation, not the VM. A sandbox found already paused or stopped without a recorded pause (a crash mid-pause, or a stopped host) starts its delete clock then, so it is still freed.
+
+A pause closes the guest connection (Firecracker resets vsock on restore anyway), and the guest kills the processes started over a closed connection. Memory, files and processes in their own session (`setsid`, daemons such as `dockerd`) survive a pause; a dev server started with a plain `&` from the `bash` tool does not, just as it does not survive a control plane restart. Making tool-started background processes outlive their connection is a guest-agent change for a later slice.
 
 **Durable.** The scheduler keeps no timers of its own. Every `checkIntervalSeconds` (default 30) it derives what is due from `activeAt` and `pausedAt` in the session record, which are committed with the session. A control plane restart therefore neither resets nor skips a deadline: a sandbox idle for 6 minutes before a restart is paused 4 minutes after it, and one paused for 6 days is deleted a day later. Pausing, resuming, deleting and creating a session's sandbox are serialized per session, and the idle check is repeated under that lock. A message that arrives while a pause is in progress waits for the pause and then resumes the sandbox.
 
@@ -187,7 +189,7 @@ interface Authenticator {
 The server calls it for every HTTP request and WebSocket upgrade before routing or reading the body. `undefined` means `401`. `api.auth` picks one of three ([auth.md](auth.md) has the design and threat model):
 
 - `token` (default): `BearerTokenAuthenticator`, one operator token, 32 random bytes generated on first start and written to `<stateDir>/api-token` with mode 0600, compared in constant time. The token file is refused if group or others can read it.
-- `sigv4`: `SigV4Authenticator`, whitelisted AWS principals proven by a presigned `sts:GetCallerIdentity` (60 s expiry, single use, bound to the request's method and path).
+- `sigv4`: `SigV4Authenticator`, whitelisted AWS principals proven by a presigned `sts:GetCallerIdentity` (60 s expiry, single use, bound to the request's method and path). The principal is the caller's assumed-role session or IAM user (`bindTo: "role"` shares sessions per role instead).
 - `mtls`: `MtlsAuthenticator`, HTTPS with a required client certificate pinned by SHA-256 fingerprint.
 
 Other properties of the API:
@@ -205,7 +207,7 @@ Sessions are bound to `Principal.id` (above). `sb` picks the client side with `-
 | Key | Meaning |
 |---|---|
 | `stateDir` | SQLite store, API token, Docker sandbox socket directories, and (by default) the egress broker's CA and audit log under `egress/`. |
-| `api` | `{host: "127.0.0.1" \| "::1", port, auth}`. `auth` is `{type: "token"}` (default), `{type: "sigv4", region, allow, audience?, stsEndpoint?, maxClockSkewSeconds?}` or `{type: "mtls", certPath, keyPath, clientCaPath?, allow}` ([auth.md](auth.md)). |
+| `api` | `{host: "127.0.0.1" \| "::1", port, auth}`. `auth` is `{type: "token"}` (default), `{type: "sigv4", region, allow, audience?, stsEndpoint?, maxClockSkewSeconds?, bindTo?}` or `{type: "mtls", certPath, keyPath, clientCaPath?, allow}` ([auth.md](auth.md)). |
 | `sandbox` | `{type: "docker", network?, connectMode?}`, or `{type: "firecracker", kernelPath, images, uid, gid, ...}` (see [firecracker.md](firecracker.md#host-prerequisites)). |
 | `secrets` | `{type: "file", path}`, `{type: "env", prefix}`, or `{type: "aws-secrets-manager", prefix, region?, cacheTtlMs?}` (secret `NAME` is `<prefix>/NAME`; values cached in memory for 60 s by default and zeroed on expiry). Required if any provider names an `apiKeySecret` or any egress policy injects a credential. |
 | `profiles` | `SandboxProfile[]` from `@sb-agent-sandboxes/core`. |

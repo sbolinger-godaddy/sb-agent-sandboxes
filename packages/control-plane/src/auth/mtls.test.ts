@@ -135,6 +135,29 @@ describe("MtlsAuthenticator", () => {
     expect(() => new MtlsAuthenticator({ allow: [], requireVerifiedChain: false })).toThrow();
   });
 
+  it("fails closed on an unparseable validity date", async () => {
+    const { TLSSocket } = await import("node:tls");
+    const { Socket } = await import("node:net");
+    const socket = new TLSSocket(new Socket());
+    const raw = Buffer.from("cert");
+    socket.getPeerCertificate = () =>
+      ({ raw, valid_from: "garbage", valid_to: "garbage" }) as never;
+    const { createHash } = await import("node:crypto");
+    const auth = new MtlsAuthenticator({
+      allow: [createHash("sha256").update(raw).digest("hex")],
+      requireVerifiedChain: false,
+    });
+    expect(await auth.authenticate({ socket, headers: {} } as never)).toBeUndefined();
+    socket.getPeerCertificate = () =>
+      ({
+        raw,
+        valid_from: "Jan 1 00:00:00 2000 GMT",
+        valid_to: "Jan 1 00:00:00 2999 GMT",
+      }) as never;
+    expect(await auth.authenticate({ socket, headers: {} } as never)).toBeDefined();
+    socket.destroy();
+  });
+
   it("refuses plain-HTTP requests", async () => {
     const auth = new MtlsAuthenticator({ allow: ["ab".repeat(32)], requireVerifiedChain: false });
     const request = { socket: {}, headers: {} } as never;

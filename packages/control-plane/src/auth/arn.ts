@@ -55,6 +55,15 @@ export function parseCallerArn(arn: string): Caller | undefined {
   };
 }
 
+/**
+ * The principal id for a caller: its own ARN (the user, or the exact
+ * assumed-role session), or with `bindTo: "role"` the role it acts as
+ * (`arn:...:iam::<account>:role/Name`).
+ */
+export function principalIdOf(caller: Caller, bindTo: "session" | "role"): string {
+  return bindTo === "role" ? roleArnOf(caller) : caller.arn;
+}
+
 /** The role a caller acts as (`arn:...:iam::<account>:role/Name`), or the user ARN. */
 export function roleArnOf(caller: Caller): string {
   return caller.kind === "user"
@@ -108,10 +117,23 @@ export class PrincipalAllowlist {
 
   /** Checks every entry against every key of the caller, so timing does not reveal which matched. */
   allows(caller: Caller): boolean {
-    let allowed = false;
-    for (const key of matchKeys(caller).map(digest)) {
-      for (const entry of this.keys) allowed = timingSafeEqual(key, entry) || allowed;
+    return this.match(caller) !== undefined;
+  }
+
+  /**
+   * Which kind of entry admitted the caller: its own user or session ARN
+   * (`exact`), or its role (`role`). `undefined` if none.
+   */
+  match(caller: Caller): "exact" | "role" | undefined {
+    let exact = false;
+    let role = false;
+    for (const key of matchKeys(caller)) {
+      const d = digest(key);
+      let hit = false;
+      for (const entry of this.keys) hit = timingSafeEqual(d, entry) || hit;
+      if (key.startsWith("role:")) role = hit || role;
+      else exact = hit || exact;
     }
-    return allowed;
+    return exact ? "exact" : role ? "role" : undefined;
   }
 }

@@ -18,10 +18,16 @@
  * (`SessionManager.send` / `answer`); a running agent keeps it current, one
  * tick at a time.
  *
- * "Agent activity" is a run in progress. A run parked on `ask_user` is
- * waiting for the operator, not working, so it counts as idle: its sandbox
- * can be paused, and the parked question survives (it lives in the
- * conversation, not the VM).
+ * "Agent activity" is a run in progress. A run parked on `ask_user` with no
+ * other tool call unfinished is waiting for the operator, not working, so it
+ * counts as idle: its sandbox can be paused, and the parked question
+ * survives (it lives in the conversation, not the VM).
+ *
+ * Pausing closes the guest connection (Firecracker resets vsock on restore
+ * anyway), and the guest kills the process group of every command started
+ * over a closed connection (`Sandbox.connect()` contract). Processes that
+ * must survive a pause, such as dev servers, need their own session
+ * (`setsid`), as they need to survive any reconnect.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type ConversationId, LiveDoc } from "@earendil-works/pi-durable";
@@ -153,13 +159,21 @@ export class IdleScheduler {
     }
   }
 
-  /** A run is in progress and not parked on a question for the operator. */
+  /**
+   * A run is in progress, unless all it is doing is waiting on the
+   * operator: every unfinished tool call is the parked `ask_user`. A tool
+   * running next to a parked question (parallel calls) still counts as work.
+   */
   private async working(sessionId: string): Promise<boolean> {
     const live = await this.deps.sessions.harness.snapshot(
       LiveDoc,
       Number(sessionId) as ConversationId,
       ctx,
     );
-    return live?.run !== undefined && openQuestion(live) === undefined;
+    if (live?.run === undefined) return false;
+    const question = openQuestion(live);
+    if (!question) return true;
+    const unfinished = (live.tools ?? []).filter((slot) => slot.status !== "done");
+    return unfinished.some((slot) => slot !== question);
   }
 }

@@ -257,6 +257,21 @@ describe("sigv4-gateway, format bedrock", () => {
 });
 
 describe("cachedCredentials", () => {
+  it("shares one refresh among concurrent callers and retries after a failure", async () => {
+    let calls = 0;
+    const provider = cachedCredentials(async () => {
+      calls++;
+      if (calls === 1) throw new Error("no credentials yet");
+      return credentials;
+    });
+    const [a, b] = await Promise.allSettled([provider(), provider()]);
+    expect([a.status, b.status]).toEqual(["rejected", "rejected"]);
+    expect(calls).toBe(1);
+    expect(await provider()).toEqual(credentials);
+    expect(await provider()).toEqual(credentials);
+    expect(calls).toBe(2);
+  });
+
   it("refreshes only within five minutes of expiry", async () => {
     let now = 0;
     let calls = 0;

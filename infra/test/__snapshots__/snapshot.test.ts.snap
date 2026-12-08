@@ -85,21 +85,420 @@ exports[`stack snapshots > host matches its snapshot 1`] = `
           },
         ],
         "UserData": {
-          "Fn::Base64": {
+          "Fn::Base64": "#!/bin/bash
+# sb sandbox host: configured by the update-host SSM document (see docs/aws.md).
+systemctl enable --now amazon-ssm-agent",
+        },
+      },
+      "Type": "AWS::EC2::Instance",
+    },
+    "HostLaunchTemplate": {
+      "Properties": {
+        "LaunchTemplateData": {
+          "MetadataOptions": {
+            "HttpEndpoint": "enabled",
+            "HttpPutResponseHopLimit": 1,
+            "HttpTokens": "required",
+            "InstanceMetadataTags": "disabled",
+          },
+        },
+      },
+      "Type": "AWS::EC2::LaunchTemplate",
+    },
+    "HostProfile": {
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "HostRole96745B4B",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::InstanceProfile",
+    },
+    "HostRole96745B4B": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Description": "sb-agent-sandboxes sandbox host",
+        "ManagedPolicyArns": [
+          {
             "Fn::Join": [
               "",
               [
-                "#!/bin/bash
-set -euo pipefail
-install -d -m 0700 /etc/sb /opt/sb
-cat > /etc/sb/bootstrap.env <<'ENV'
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/AmazonSSMManagedInstanceCore",
+              ],
+            ],
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "HostRoleDefaultPolicy61397894": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "s3:ListBucket",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:s3:::sb-artifacts-123456789012-us-east-1",
+                "arn:aws:s3:::sb-snapshots-123456789012-us-east-1",
+              ],
+            },
+            {
+              "Action": "s3:GetObject",
+              "Effect": "Allow",
+              "Resource": "arn:aws:s3:::sb-artifacts-123456789012-us-east-1/*",
+            },
+            {
+              "Action": [
+                "s3:AbortMultipartUpload",
+                "s3:DeleteObject",
+                "s3:GetObject",
+                "s3:PutObject",
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:s3:::sb-snapshots-123456789012-us-east-1/*",
+            },
+            {
+              "Action": "logs:DescribeLogStreams",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane:*",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit:*",
+              ],
+            },
+            {
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents",
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane:log-stream:*",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit:log-stream:*",
+              ],
+            },
+            {
+              "Action": [
+                "secretsmanager:DescribeSecret",
+                "secretsmanager:GetSecretValue",
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:sb/*",
+            },
+            {
+              "Action": "secretsmanager:ListSecrets",
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "HostRoleDefaultPolicy61397894",
+        "Roles": [
+          {
+            "Ref": "HostRole96745B4B",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "HostSgFEF2A25E": {
+      "Properties": {
+        "GroupDescription": "Sandbox host: no inbound rules; outbound HTTPS/HTTP for AWS APIs and the egress broker",
+        "SecurityGroupEgress": [
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTPS",
+            "FromPort": 443,
+            "IpProtocol": "tcp",
+            "ToPort": 443,
+          },
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTP (dnf mirrors)",
+            "FromPort": 80,
+            "IpProtocol": "tcp",
+            "ToPort": 80,
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Fn::ImportValue": "sb-network:ExportsOutputRefVpc8378EB38272D6E3A",
+        },
+      },
+      "Type": "AWS::EC2::SecurityGroup",
+    },
+    "HostSgtosbnetworkEndpointSgEA8ABF30443E1D2E67A": {
+      "Properties": {
+        "Description": "VPC endpoints",
+        "DestinationSecurityGroupId": {
+          "Fn::ImportValue": "sb-network:ExportsOutputFnGetAttEndpointSg9223A863GroupId8488E5B3",
+        },
+        "FromPort": 443,
+        "GroupId": {
+          "Fn::GetAtt": [
+            "HostSgFEF2A25E",
+            "GroupId",
+          ],
+        },
+        "IpProtocol": "tcp",
+        "ToPort": 443,
+      },
+      "Type": "AWS::EC2::SecurityGroupEgress",
+    },
+    "OperatorPolicy63C1EB6F": {
+      "Properties": {
+        "Description": "sb-agent-sandboxes operators: port-forward to the control plane API over SSM",
+        "Path": "/",
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "ssm:StartSession",
+              "Condition": {
+                "BoolIfExists": {
+                  "ssm:SessionDocumentAccessCheck": "true",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ssm:us-east-1:123456789012:document/sb-api-port-forward",
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:aws:ec2:us-east-1:123456789012:instance/",
+                      {
+                        "Ref": "Host",
+                      },
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": "ssm:SendCommand",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ssm:us-east-1:123456789012:document/sb-update-host",
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:aws:ec2:us-east-1:123456789012:instance/",
+                      {
+                        "Ref": "Host",
+                      },
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": [
+                "ssm:ResumeSession",
+                "ssm:TerminateSession",
+                "ssmmessages:OpenDataChannel",
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "ssm:resourceTag/aws:ssmmessages:session-id": "\${aws:userid}",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": "arn:aws:ssm:us-east-1:123456789012:session/*",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Roles": [
+          "REPLACE_ME-operator-role",
+        ],
+      },
+      "Type": "AWS::IAM::ManagedPolicy",
+    },
+    "PortForwardDocument": {
+      "Properties": {
+        "Content": {
+          "description": "Forward a local port to the control plane API on the sandbox host's loopback.",
+          "parameters": {
+            "localPortNumber": {
+              "allowedPattern": "^([1-9][0-9]{0,4})$",
+              "default": "7878",
+              "description": "Port on the operator's machine",
+              "type": "String",
+            },
+          },
+          "properties": {
+            "localPortNumber": "{{ localPortNumber }}",
+            "portNumber": "7878",
+            "type": "LocalPortForwarding",
+          },
+          "schemaVersion": "1.0",
+          "sessionType": "Port",
+        },
+        "DocumentType": "Session",
+        "Name": "sb-api-port-forward",
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::SSM::Document",
+    },
+    "StateVolumeA8B4929E": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AvailabilityZone": "us-east-1a",
+        "Encrypted": true,
+        "Iops": 3000,
+        "MultiAttachEnabled": false,
+        "Size": 500,
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "Throughput": 250,
+        "VolumeType": "gp3",
+      },
+      "Type": "AWS::EC2::Volume",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "StateVolumeAttachment": {
+      "Properties": {
+        "Device": "/dev/sdf",
+        "InstanceId": {
+          "Ref": "Host",
+        },
+        "VolumeId": {
+          "Ref": "StateVolumeA8B4929E",
+        },
+      },
+      "Type": "AWS::EC2::VolumeAttachment",
+    },
+    "UpdateHostAssociation": {
+      "Properties": {
+        "AssociationName": "sb-configure-host",
+        "DocumentVersion": "$LATEST",
+        "MaxConcurrency": "1",
+        "MaxErrors": "0",
+        "Name": {
+          "Ref": "UpdateHostDocument",
+        },
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "Targets": [
+          {
+            "Key": "InstanceIds",
+            "Values": [
+              {
+                "Ref": "Host",
+              },
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::SSM::Association",
+    },
+    "UpdateHostDocument": {
+      "Properties": {
+        "Content": {
+          "description": "Configure the sandbox host: install pinned software, pull the control plane bundle, images and config from the artifact bucket, and (re)start the control plane. Idempotent.",
+          "mainSteps": [
+            {
+              "action": "aws:runShellScript",
+              "inputs": {
+                "runCommand": [
+                  "set -euo pipefail",
+                  "install -d -m 0700 /etc/sb /opt/sb",
+                  {
+                    "Fn::Join": [
+                      "",
+                      [
+                        "cat > /etc/sb/bootstrap.env <<'ENV'
 SB_ARTIFACT_BUCKET=sb-artifacts-123456789012-us-east-1
 SB_REGION=us-east-1
 SB_STATE_VOLUME_ID=",
-                {
-                  "Ref": "StateVolumeA8B4929E",
-                },
-                "
+                        {
+                          "Ref": "StateVolumeA8B4929E",
+                        },
+                        "
 SB_SANDBOX_UID=64000
 SB_NODE_VERSION=22.23.5
 SB_NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
@@ -117,8 +516,11 @@ SB_KEY_CONTROL_PLANE=control-plane/sb.tgz
 SB_KEY_IMAGES_PREFIX=images/
 SB_KEY_MANIFEST=images/manifest.json
 SB_KEY_HOST_CONFIG=config/sb.config.json
-ENV
-cat > /opt/sb/bootstrap.sh <<'SB_BOOTSTRAP'
+ENV",
+                      ],
+                    ],
+                  },
+                  "cat > /opt/sb/bootstrap.sh <<'SB_BOOTSTRAP'
 #!/usr/bin/env bash
 # Sandbox host bootstrap (Amazon Linux 2023, x86_64). Runs from user data on
 # first boot and again from the \`<name>-update-host\` SSM document; every step
@@ -310,361 +712,9 @@ systemctl enable --now sb-cgroup.service
 systemctl enable sb.service
 systemctl restart sb.service
 echo "sb-bootstrap: $(date -u +%FT%TZ) done"
-SB_BOOTSTRAP
-chmod 0700 /opt/sb/bootstrap.sh
-set -a; . /etc/sb/bootstrap.env; set +a; /opt/sb/bootstrap.sh || echo 'sb-bootstrap failed; run the update-host SSM document after uploading artifacts'",
-              ],
-            ],
-          },
-        },
-      },
-      "Type": "AWS::EC2::Instance",
-    },
-    "HostLaunchTemplate": {
-      "Properties": {
-        "LaunchTemplateData": {
-          "MetadataOptions": {
-            "HttpEndpoint": "enabled",
-            "HttpPutResponseHopLimit": 1,
-            "HttpTokens": "required",
-            "InstanceMetadataTags": "disabled",
-          },
-        },
-      },
-      "Type": "AWS::EC2::LaunchTemplate",
-    },
-    "HostProfile": {
-      "Properties": {
-        "Roles": [
-          {
-            "Ref": "HostRole96745B4B",
-          },
-        ],
-      },
-      "Type": "AWS::IAM::InstanceProfile",
-    },
-    "HostRole96745B4B": {
-      "Properties": {
-        "AssumeRolePolicyDocument": {
-          "Statement": [
-            {
-              "Action": "sts:AssumeRole",
-              "Effect": "Allow",
-              "Principal": {
-                "Service": "ec2.amazonaws.com",
-              },
-            },
-          ],
-          "Version": "2012-10-17",
-        },
-        "Description": "sb-agent-sandboxes sandbox host",
-        "ManagedPolicyArns": [
-          {
-            "Fn::Join": [
-              "",
-              [
-                "arn:",
-                {
-                  "Ref": "AWS::Partition",
-                },
-                ":iam::aws:policy/AmazonSSMManagedInstanceCore",
-              ],
-            ],
-          },
-        ],
-        "Tags": [
-          {
-            "Key": "project",
-            "Value": "sb-agent-sandboxes",
-          },
-          {
-            "Key": "sb:component",
-            "Value": "sandbox-host",
-          },
-          {
-            "Key": "sb:deployment",
-            "Value": "sb",
-          },
-        ],
-      },
-      "Type": "AWS::IAM::Role",
-    },
-    "HostRoleDefaultPolicy61397894": {
-      "Properties": {
-        "PolicyDocument": {
-          "Statement": [
-            {
-              "Action": "s3:ListBucket",
-              "Effect": "Allow",
-              "Resource": [
-                "arn:aws:s3:::sb-artifacts-123456789012-us-east-1",
-                "arn:aws:s3:::sb-snapshots-123456789012-us-east-1",
-              ],
-            },
-            {
-              "Action": "s3:GetObject",
-              "Effect": "Allow",
-              "Resource": "arn:aws:s3:::sb-artifacts-123456789012-us-east-1/*",
-            },
-            {
-              "Action": [
-                "s3:AbortMultipartUpload",
-                "s3:DeleteObject",
-                "s3:GetObject",
-                "s3:PutObject",
-              ],
-              "Effect": "Allow",
-              "Resource": "arn:aws:s3:::sb-snapshots-123456789012-us-east-1/*",
-            },
-            {
-              "Action": "logs:DescribeLogStreams",
-              "Effect": "Allow",
-              "Resource": [
-                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane:*",
-                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit:*",
-              ],
-            },
-            {
-              "Action": [
-                "logs:CreateLogStream",
-                "logs:PutLogEvents",
-              ],
-              "Effect": "Allow",
-              "Resource": [
-                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane:log-stream:*",
-                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit:log-stream:*",
-              ],
-            },
-            {
-              "Action": [
-                "secretsmanager:DescribeSecret",
-                "secretsmanager:GetSecretValue",
-              ],
-              "Effect": "Allow",
-              "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:sb/*",
-            },
-            {
-              "Action": "secretsmanager:ListSecrets",
-              "Effect": "Allow",
-              "Resource": "*",
-            },
-          ],
-          "Version": "2012-10-17",
-        },
-        "PolicyName": "HostRoleDefaultPolicy61397894",
-        "Roles": [
-          {
-            "Ref": "HostRole96745B4B",
-          },
-        ],
-      },
-      "Type": "AWS::IAM::Policy",
-    },
-    "HostSgFEF2A25E": {
-      "Properties": {
-        "GroupDescription": "Sandbox host: no inbound rules; outbound HTTPS/HTTP for AWS APIs and the egress broker",
-        "SecurityGroupEgress": [
-          {
-            "CidrIp": "0.0.0.0/0",
-            "Description": "HTTPS",
-            "FromPort": 443,
-            "IpProtocol": "tcp",
-            "ToPort": 443,
-          },
-          {
-            "CidrIp": "0.0.0.0/0",
-            "Description": "HTTP (dnf mirrors)",
-            "FromPort": 80,
-            "IpProtocol": "tcp",
-            "ToPort": 80,
-          },
-        ],
-        "Tags": [
-          {
-            "Key": "project",
-            "Value": "sb-agent-sandboxes",
-          },
-          {
-            "Key": "sb:component",
-            "Value": "sandbox-host",
-          },
-          {
-            "Key": "sb:deployment",
-            "Value": "sb",
-          },
-        ],
-        "VpcId": {
-          "Fn::ImportValue": "sb-network:ExportsOutputRefVpc8378EB38272D6E3A",
-        },
-      },
-      "Type": "AWS::EC2::SecurityGroup",
-    },
-    "HostSgtosbnetworkEndpointSgEA8ABF30443E1D2E67A": {
-      "Properties": {
-        "Description": "VPC endpoints",
-        "DestinationSecurityGroupId": {
-          "Fn::ImportValue": "sb-network:ExportsOutputFnGetAttEndpointSg9223A863GroupId8488E5B3",
-        },
-        "FromPort": 443,
-        "GroupId": {
-          "Fn::GetAtt": [
-            "HostSgFEF2A25E",
-            "GroupId",
-          ],
-        },
-        "IpProtocol": "tcp",
-        "ToPort": 443,
-      },
-      "Type": "AWS::EC2::SecurityGroupEgress",
-    },
-    "OperatorPolicy63C1EB6F": {
-      "Properties": {
-        "Description": "sb-agent-sandboxes operators: port-forward to the control plane API over SSM",
-        "Path": "/",
-        "PolicyDocument": {
-          "Statement": [
-            {
-              "Action": "ssm:StartSession",
-              "Effect": "Allow",
-              "Resource": [
-                "arn:aws:ssm:us-east-1:123456789012:document/sb-api-port-forward",
-                {
-                  "Fn::Join": [
-                    "",
-                    [
-                      "arn:aws:ec2:us-east-1:123456789012:instance/",
-                      {
-                        "Ref": "Host",
-                      },
-                    ],
-                  ],
-                },
-              ],
-            },
-            {
-              "Action": "ssm:SendCommand",
-              "Effect": "Allow",
-              "Resource": [
-                "arn:aws:ssm:us-east-1:123456789012:document/sb-update-host",
-                {
-                  "Fn::Join": [
-                    "",
-                    [
-                      "arn:aws:ec2:us-east-1:123456789012:instance/",
-                      {
-                        "Ref": "Host",
-                      },
-                    ],
-                  ],
-                },
-              ],
-            },
-            {
-              "Action": [
-                "ssm:ResumeSession",
-                "ssm:TerminateSession",
-              ],
-              "Effect": "Allow",
-              "Resource": "arn:aws:ssm:us-east-1:123456789012:session/\${aws:userid}-*",
-            },
-          ],
-          "Version": "2012-10-17",
-        },
-        "Roles": [
-          "REPLACE_ME-operator-role",
-        ],
-      },
-      "Type": "AWS::IAM::ManagedPolicy",
-    },
-    "PortForwardDocument": {
-      "Properties": {
-        "Content": {
-          "description": "Forward a local port to the control plane API on the sandbox host's loopback.",
-          "parameters": {
-            "localPortNumber": {
-              "allowedPattern": "^([1-9][0-9]{0,4})$",
-              "default": "7878",
-              "description": "Port on the operator's machine",
-              "type": "String",
-            },
-          },
-          "properties": {
-            "localPortNumber": "{{ localPortNumber }}",
-            "portNumber": "7878",
-            "type": "LocalPortForwarding",
-          },
-          "schemaVersion": "1.0",
-          "sessionType": "Port",
-        },
-        "DocumentType": "Session",
-        "Name": "sb-api-port-forward",
-        "Tags": [
-          {
-            "Key": "project",
-            "Value": "sb-agent-sandboxes",
-          },
-          {
-            "Key": "sb:component",
-            "Value": "sandbox-host",
-          },
-          {
-            "Key": "sb:deployment",
-            "Value": "sb",
-          },
-        ],
-      },
-      "Type": "AWS::SSM::Document",
-    },
-    "StateVolumeA8B4929E": {
-      "DeletionPolicy": "Retain",
-      "Properties": {
-        "AvailabilityZone": "us-east-1a",
-        "Encrypted": true,
-        "Iops": 3000,
-        "MultiAttachEnabled": false,
-        "Size": 500,
-        "Tags": [
-          {
-            "Key": "project",
-            "Value": "sb-agent-sandboxes",
-          },
-          {
-            "Key": "sb:component",
-            "Value": "sandbox-host",
-          },
-          {
-            "Key": "sb:deployment",
-            "Value": "sb",
-          },
-        ],
-        "Throughput": 250,
-        "VolumeType": "gp3",
-      },
-      "Type": "AWS::EC2::Volume",
-      "UpdateReplacePolicy": "Retain",
-    },
-    "StateVolumeAttachment": {
-      "Properties": {
-        "Device": "/dev/sdf",
-        "InstanceId": {
-          "Ref": "Host",
-        },
-        "VolumeId": {
-          "Ref": "StateVolumeA8B4929E",
-        },
-      },
-      "Type": "AWS::EC2::VolumeAttachment",
-    },
-    "UpdateHostDocument": {
-      "Properties": {
-        "Content": {
-          "description": "Re-run the sandbox host bootstrap: pull the control plane bundle, images and config from the artifact bucket and restart the control plane.",
-          "mainSteps": [
-            {
-              "action": "aws:runShellScript",
-              "inputs": {
-                "runCommand": [
-                  "set -a; . /etc/sb/bootstrap.env; set +a; /opt/sb/bootstrap.sh",
+SB_BOOTSTRAP",
+                  "chmod 0700 /opt/sb/bootstrap.sh",
+                  "set -a; . /etc/sb/bootstrap.env; set +a; exec /opt/sb/bootstrap.sh",
                 ],
                 "timeoutSeconds": "3600",
               },
@@ -689,6 +739,7 @@ set -a; . /etc/sb/bootstrap.env; set +a; /opt/sb/bootstrap.sh || echo 'sb-bootst
             "Value": "sb",
           },
         ],
+        "UpdateMethod": "NewVersion",
       },
       "Type": "AWS::SSM::Document",
     },

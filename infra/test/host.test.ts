@@ -48,8 +48,23 @@ describe("sandbox host", () => {
     host.hasResource("AWS::EC2::Volume", { DeletionPolicy: "Retain" });
   });
 
+  it("keeps user data a fixed stub, so changing the bootstrap never stops the host", () => {
+    const [instance] = Object.values(host.findResources("AWS::EC2::Instance"));
+    const userData = JSON.stringify(instance?.Properties.UserData);
+    expect(userData).not.toContain("bootstrap");
+    const changed = synth(exampleConfig({ host: { ...exampleConfig().host, sandboxUid: 65000 } }))
+      .templates.host;
+    const [other] = Object.values(changed.findResources("AWS::EC2::Instance"));
+    expect(other?.Properties.UserData).toEqual(instance?.Properties.UserData);
+    host.hasResourceProperties("AWS::SSM::Association", {
+      DocumentVersion: "$LATEST",
+      Targets: [{ Key: "InstanceIds", Values: [{ Ref: "Host" }] }],
+    });
+    host.hasResourceProperties("AWS::SSM::Document", { UpdateMethod: "NewVersion" });
+  });
+
   it("formats the state volume as XFS and runs the control plane as a systemd service", () => {
-    const userData = JSON.stringify(host.findResources("AWS::EC2::Instance"));
+    const userData = JSON.stringify(host.findResources("AWS::SSM::Document"));
     expect(userData).toContain("mkfs.xfs -m reflink=1");
     expect(userData).toContain("sha256sum --check");
     expect(userData).toContain("useradd --system --uid");
@@ -121,13 +136,27 @@ describe("sandbox host", () => {
   });
 
   it("lets operators port-forward and update the host, nothing else", () => {
-    const operator = statements(host, "AWS::IAM::ManagedPolicy");
+    const operator = statements(host, "AWS::IAM::ManagedPolicy") as (Statement & {
+      Condition?: Record<string, Record<string, string>>;
+    })[];
     expect(operator.flatMap(actions).sort()).toEqual([
       "ssm:ResumeSession",
       "ssm:SendCommand",
       "ssm:StartSession",
       "ssm:TerminateSession",
+      "ssmmessages:OpenDataChannel",
     ]);
+    // Without this condition, StartSession on the instance grants the default shell document.
+    const start = operator.find((s) => actions(s).includes("ssm:StartSession"));
+    expect(start?.Condition).toEqual({
+      BoolIfExists: { "ssm:SessionDocumentAccessCheck": "true" },
+    });
+    expect(JSON.stringify(start?.Resource)).not.toContain("SSM-SessionManagerRunShell");
+    const own = operator.find((s) => actions(s).includes("ssm:TerminateSession"));
+    expect(own?.Condition).toEqual({
+      // The IAM policy variable, literally.
+      StringEquals: { "ssm:resourceTag/aws:ssmmessages:session-id": "$" + "{aws:userid}" },
+    });
     host.hasResourceProperties("AWS::SSM::Document", {
       DocumentType: "Session",
       Content: Match.objectLike({ properties: Match.objectLike({ portNumber: "7878" }) }),

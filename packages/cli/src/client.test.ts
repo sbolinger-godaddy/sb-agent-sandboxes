@@ -93,7 +93,7 @@ describe("ApiClient with --auth sigv4", () => {
     await expect.poll(() => events.at(-1), { timeout: 10_000 }).toBe("done");
     subscription.close();
     const [record] = await sessions.records();
-    expect(record?.owner).toBe("arn:aws:iam::123456789012:role/sb-operator");
+    expect(record?.owner).toBe(identity.arn);
     expect(rejects).toEqual([]);
   });
 

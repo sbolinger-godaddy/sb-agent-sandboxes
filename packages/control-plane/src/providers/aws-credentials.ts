@@ -41,18 +41,21 @@ export function cachedCredentials(
   provider: AwsCredentialIdentityProvider,
   now: () => number = Date.now,
 ): AwsCredentialIdentityProvider {
-  let current: Promise<AwsCredentialIdentity> | undefined;
-  let expiresAt = 0;
-  return async () => {
-    if (!current || now() >= expiresAt - REFRESH_BEFORE_MS) {
-      const next = provider();
-      current = next;
-      next.catch(() => {
-        if (current === next) current = undefined;
-      });
-      const credentials = await next;
-      expiresAt = credentials.expiration?.getTime() ?? Number.POSITIVE_INFINITY;
-    }
-    return current;
+  let current: { credentials: Promise<AwsCredentialIdentity>; expiresAt: number } | undefined;
+  return () => {
+    if (current && now() < current.expiresAt - REFRESH_BEFORE_MS) return current.credentials;
+    // One refresh shared by concurrent callers; a failed one is forgotten.
+    const entry = {
+      credentials: provider().then((c) => {
+        entry.expiresAt = c.expiration?.getTime() ?? Number.POSITIVE_INFINITY;
+        return c;
+      }),
+      expiresAt: Number.POSITIVE_INFINITY,
+    };
+    current = entry;
+    entry.credentials.catch(() => {
+      if (current === entry) current = undefined;
+    });
+    return entry.credentials;
   };
 }

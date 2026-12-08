@@ -227,12 +227,15 @@ export class SessionManager {
   /** Stops any run, destroys the sandbox, and marks the session archived. The transcript stays. */
   async archive(owner: string, id: string): Promise<SessionSummary> {
     await this.record(id, owner);
-    await (await this.conversation(owner, id)).abort(ctx);
-    await this.pool.release(id);
+    // Archived first: a message arriving meanwhile is refused, and a tool
+    // call already running cannot create a sandbox (the pool checks the
+    // flag), so nothing outlives the release below.
     await this.harness.commit(async (tx) => {
       const session = (await tx.doc(SessionsDoc)).sessions[id];
       if (session) session.archived = true;
     }, ctx);
+    await (await this.conversation(owner, id)).abort(ctx);
+    await this.pool.release(id);
     this.options.logger.info("session archived", { sessionId: id });
     return this.get(owner, id);
   }

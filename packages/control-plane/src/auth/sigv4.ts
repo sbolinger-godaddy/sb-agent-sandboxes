@@ -28,8 +28,11 @@
  * Expiry is at most 60 s (`X-Amz-Expires`, with `X-Amz-Date` checked against
  * the clock within `maxClockSkewSeconds`). Each signature is accepted once:
  * a replay cache keyed by the signature holds it until it expires, so a
- * token captured in transit cannot be used again. The cache is bounded; when
- * full of unexpired entries the authenticator fails closed.
+ * token captured in transit cannot be used again. A signature is reserved
+ * while STS checks it (so a concurrent replay is refused) and kept only if
+ * STS accepted it, so forged tokens cannot fill the cache. The cache is
+ * bounded and STS calls in flight are capped; past either limit the
+ * authenticator fails closed.
  *
  * Security contract: returns a principal only for a caller STS identified
  * whose ARN is on the allowlist; everything else is `undefined` (401). The
@@ -38,7 +41,7 @@
  */
 import type { IncomingMessage } from "node:http";
 import type { Authenticator, Principal } from "../api/auth.js";
-import { constantTimeEquals, PrincipalAllowlist, parseCallerArn, roleArnOf } from "./arn.js";
+import { constantTimeEquals, PrincipalAllowlist, parseCallerArn, principalIdOf } from "./arn.js";
 
 /** `Authorization` scheme of the presigned token. */
 export const SIGV4_AUTH_SCHEME = "SB-STS-V1";
@@ -56,9 +59,9 @@ export function sigv4Binding(method: string, path: string): string {
   return `${method.toUpperCase()} ${path}`;
 }
 
-/** The regional STS endpoint for `region`. */
+/** The regional STS endpoint for `region` (China regions use `amazonaws.com.cn`). */
 export function stsEndpoint(region: string): string {
-  return `https://sts.${region}.amazonaws.com`;
+  return `https://sts.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
 }
 
 export type SigV4RejectReason =
@@ -71,6 +74,7 @@ export type SigV4RejectReason =
   | "not_yet_valid"
   | "replayed"
   | "replay_cache_full"
+  | "busy"
   | "sts_rejected"
   | "sts_unavailable"
   | "unknown_principal_type"
@@ -81,6 +85,15 @@ export interface SigV4AuthenticatorOptions {
   region: string;
   /** Allowed principals: IAM users, IAM roles (any session), or single assumed-role sessions. */
   allow: readonly string[];
+  /**
+   * What a session belongs to when a role entry admits the caller:
+   * `session` (default) binds sessions to the exact assumed-role session
+   * ARN, i.e. the person (IAM Identity Center sets the session name to the
+   * user's name, stable across logins); `role` shares them among everyone
+   * who can assume the role. A caller admitted by its own user or session
+   * entry is always bound to that ARN.
+   */
+  bindTo?: "session" | "role";
   /** Value of `x-sb-audience`. Default `sb-agent-sandboxes`. */
   audience?: string;
   /** Default the regional endpoint; e.g. a VPC endpoint URL. Must be https. */
@@ -89,6 +102,8 @@ export interface SigV4AuthenticatorOptions {
   maxClockSkewSeconds?: number;
   /** Replay cache capacity. Default 10 000 (one per accepted request within ~90 s). */
   replayCacheSize?: number;
+  /** STS calls in flight at once; more are refused (`busy`). Default 32. */
+  maxConcurrentVerifications?: number;
   /** STS request timeout. Default 5 s. */
   timeoutMs?: number;
   /** Called with a fixed reason on every rejection (for logs); never with token contents. */
@@ -138,6 +153,8 @@ export class SigV4Authenticator implements Authenticator {
   private readonly now: () => number;
   /** Signature → time after which it is expired anyway. */
   private readonly seen = new Map<string, number>();
+  private inFlight = 0;
+  private readonly maxInFlight: number;
 
   constructor(private readonly options: SigV4AuthenticatorOptions) {
     if (!/^[a-z]{2}(-[a-z]+)+-\d$/.test(options.region)) {
@@ -154,6 +171,7 @@ export class SigV4Authenticator implements Authenticator {
     }
     this.skewMs = (options.maxClockSkewSeconds ?? 30) * 1000;
     this.cacheSize = options.replayCacheSize ?? 10_000;
+    this.maxInFlight = options.maxConcurrentVerifications ?? 32;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
     this.now = options.now ?? Date.now;
   }
@@ -161,13 +179,31 @@ export class SigV4Authenticator implements Authenticator {
   async authenticate(request: IncomingMessage): Promise<Principal | undefined> {
     try {
       const { query, nonce } = this.validate(request.headers.authorization);
+      const signature = query.get("X-Amz-Signature") as string;
       const path = new URL(request.url ?? "/", "http://localhost").pathname;
       const binding = sigv4Binding(request.method ?? "GET", path);
-      const arn = await this.callerArn(query, binding, nonce);
+      let arn: string;
+      if (this.inFlight >= this.maxInFlight) {
+        this.seen.delete(signature);
+        throw new Reject("busy");
+      }
+      this.inFlight++;
+      try {
+        arn = await this.callerArn(query, binding, nonce);
+      } catch (error) {
+        // Only signatures STS accepted stay in the cache: forged tokens (cheap
+        // to make) must not be able to fill it and lock real callers out.
+        this.seen.delete(signature);
+        throw error;
+      } finally {
+        this.inFlight--;
+      }
       const caller = parseCallerArn(arn);
       if (!caller) throw new Reject("unknown_principal_type");
-      if (!this.allowlist.allows(caller)) throw new Reject("not_allowed");
-      return { id: roleArnOf(caller) };
+      const match = this.allowlist.match(caller);
+      if (!match) throw new Reject("not_allowed");
+      const bindTo = match === "role" ? (this.options.bindTo ?? "session") : "session";
+      return { id: principalIdOf(caller, bindTo) };
     } catch (error) {
       if (!(error instanceof Reject)) throw error;
       this.options.onReject?.(error.reason);

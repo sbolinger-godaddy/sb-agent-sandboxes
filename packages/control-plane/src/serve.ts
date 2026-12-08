@@ -145,6 +145,7 @@ export async function apiAuth(config: ResolvedConfig, logger: Logger): Promise<A
           allow: auth.allow,
           audience: auth.audience,
           maxClockSkewSeconds: auth.maxClockSkewSeconds,
+          bindTo: auth.bindTo,
           ...(auth.stsEndpoint ? { stsEndpoint: auth.stsEndpoint } : {}),
           onReject: (reason) => logger.info("api auth rejected", { scheme: "sigv4", reason }),
         }),

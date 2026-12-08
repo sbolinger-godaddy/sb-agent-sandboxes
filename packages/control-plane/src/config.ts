@@ -264,6 +264,11 @@ export const ApiAuthSchema = z.discriminatedUnion("type", [
     /** Default the regional endpoint; set to an STS VPC endpoint's URL to keep it private. */
     stsEndpoint: z.url({ protocol: /^https$/ }).optional(),
     maxClockSkewSeconds: z.number().int().min(0).max(SIGV4_MAX_EXPIRES_SECONDS).default(30),
+    /**
+     * `session` (default): sessions belong to the exact assumed-role session
+     * (the person). `role`: shared by everyone who assumes an allowed role.
+     */
+    bindTo: z.enum(["session", "role"]).default("session"),
   }),
   /** HTTPS with a required client certificate, pinned by SHA-256 fingerprint. */
   z.object({

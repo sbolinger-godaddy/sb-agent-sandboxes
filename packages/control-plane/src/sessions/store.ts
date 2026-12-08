@@ -68,7 +68,9 @@ export const SessionsDoc = defineDoc<SessionsState>({
       migrated[id] = {
         ...(record as unknown as SessionRecord),
         owner: typeof record.owner === "string" ? record.owner : LEGACY_OWNER,
-        activeAt: typeof record.activeAt === "number" ? record.activeAt : Number(record.createdAt),
+        // Upgrade time, not creation time: otherwise every existing sandbox
+        // would be paused on the scheduler's first tick after the upgrade.
+        activeAt: typeof record.activeAt === "number" ? record.activeAt : Date.now(),
         pausedAt: typeof record.pausedAt === "number" ? record.pausedAt : null,
         retiredSandbox: typeof record.retiredSandbox === "string" ? record.retiredSandbox : null,
       };

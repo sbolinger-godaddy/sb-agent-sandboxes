@@ -57,10 +57,53 @@ const token = (
   });
 
 describe("SigV4Authenticator", () => {
-  it("accepts an allowed role's session; the principal is the role", async () => {
+  it("accepts an allowed role's session; the principal is that session (the person)", async () => {
     const { auth } = authenticator();
     const principal = await auth.authenticate(request(await token(alice)));
-    expect(principal).toEqual({ id: `arn:aws:iam::${ACCOUNT}:role/sb-operator` });
+    expect(principal).toEqual({ id: alice.arn });
+  });
+
+  it("gives two people on the same role different principals, unless bindTo is role", async () => {
+    const bob = {
+      ...alice,
+      accessKeyId: "AKIABOBEXAMPLE",
+      arn: alice.arn.replace("/alice", "/bob"),
+    };
+    const sts2 = await startFakeSts([alice, bob]);
+    try {
+      const make = (bindTo?: "session" | "role") =>
+        new SigV4Authenticator({
+          region: "us-east-1",
+          allow: [OPERATOR_ROLE],
+          stsEndpoint: sts2.url,
+          ...(bindTo ? { bindTo } : {}),
+        });
+      const sign = (who: typeof alice) =>
+        sigv4AuthorizationHeader("GET", "/v1/sessions", {
+          region: "us-east-1",
+          stsEndpoint: sts2.url,
+          credentials: who,
+        });
+      const perSession = make();
+      const a = await perSession.authenticate(request(await sign(alice)));
+      const b = await perSession.authenticate(request(await sign(bob)));
+      expect(a?.id).not.toBe(b?.id);
+      const shared = make("role");
+      expect((await shared.authenticate(request(await sign(alice))))?.id).toBe(
+        `arn:aws:iam::${ACCOUNT}:role/sb-operator`,
+      );
+      // An exact session entry always binds to that session, even with bindTo role.
+      const exact = new SigV4Authenticator({
+        region: "us-east-1",
+        allow: [alice.arn],
+        stsEndpoint: sts2.url,
+        bindTo: "role",
+      });
+      expect((await exact.authenticate(request(await sign(alice))))?.id).toBe(alice.arn);
+      expect(await exact.authenticate(request(await sign(bob)))).toBeUndefined();
+    } finally {
+      await sts2.close();
+    }
   });
 
   it("accepts an allowed IAM user", async () => {
@@ -193,6 +236,43 @@ describe("SigV4Authenticator", () => {
     expect(await auth.authenticate(request(await token(alice)))).toBeDefined();
     expect(await auth.authenticate(request(await token(alice)))).toBeUndefined();
     expect(rejects).toEqual(["replay_cache_full"]);
+  });
+
+  it("does not let forged tokens fill the replay cache", async () => {
+    const { auth, rejects } = authenticator({ replayCacheSize: 2 });
+    for (let i = 0; i < 5; i++) {
+      const forged = await token({ ...alice, secretAccessKey: `forged-${i}` });
+      expect(await auth.authenticate(request(forged))).toBeUndefined();
+    }
+    expect(rejects).toEqual(Array(5).fill("sts_rejected"));
+    expect(await auth.authenticate(request(await token(alice)))).toBeDefined();
+  });
+
+  it("caps STS calls in flight, and frees the reservation of a refused token", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const rejects: SigV4RejectReason[] = [];
+    const auth = new SigV4Authenticator({
+      region: "us-east-1",
+      allow: [OPERATOR_ROLE],
+      stsEndpoint: sts.url,
+      fetch: async (input, init) => {
+        await gate;
+        return fetch(input, init);
+      },
+      maxConcurrentVerifications: 1,
+      onReject: (r) => rejects.push(r),
+    });
+    const first = auth.authenticate(request(await token(alice)));
+    const second = await token(alice);
+    expect(await auth.authenticate(request(second))).toBeUndefined();
+    expect(rejects).toEqual(["busy"]);
+    release();
+    expect(await first).toBeDefined();
+    // The refused token was not burned: it works once there is capacity.
+    expect(await auth.authenticate(request(second))).toBeDefined();
   });
 
   it("forgets expired signatures to make room", async () => {
