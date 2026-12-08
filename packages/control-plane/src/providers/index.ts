@@ -5,9 +5,10 @@
  * factory here returning a pi-ai `Provider`. A new provider type adds a
  * schema variant and a factory; nothing else in the control plane changes.
  *
- * Security contract: provider credentials are resolved from the
- * `SecretBackend` at request time (see `secret-auth.ts`), only in the control
- * plane. Sandboxes never receive them and have no route to providers.
+ * Security contract: provider credentials are resolved at request time, only
+ * in the control plane: from the `SecretBackend` (`secret-auth.ts`), or from
+ * the host's AWS identity (`sigv4.ts`, `iam-token-exchange.ts`). Sandboxes
+ * never receive them and have no route to providers.
  */
 import {
   createModels,
@@ -20,12 +21,15 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { SecretBackend } from "@sb-agent-sandboxes/core";
 import type { ProviderConfig } from "../config.js";
+import type { Logger } from "../log.js";
 import { createFakeProvider } from "./fake.js";
+import { createIamTokenExchangeAuth, tokenRetryFetch } from "./iam-token-exchange.js";
 import { secretApiKeyAuth } from "./secret-auth.js";
 import { createSigV4GatewayProvider, type SigV4GatewayDeps } from "./sigv4.js";
 
 export { awsCredentials, cachedCredentials } from "./aws-credentials.js";
 export { createFakeProvider, scriptedResponse } from "./fake.js";
+export { createIamTokenExchangeAuth, jwtExpiryMs, tokenRetryFetch } from "./iam-token-exchange.js";
 export { secretApiKeyAuth } from "./secret-auth.js";
 export { createSigV4GatewayProvider, SIGV4_GATEWAY_FORMATS } from "./sigv4.js";
 export { sigv4Fetch } from "./sigv4-fetch.js";
@@ -33,6 +37,8 @@ export { sigv4Fetch } from "./sigv4-fetch.js";
 export interface ProviderDeps extends SigV4GatewayDeps {
   /** Required for providers that name an `apiKeySecret`. */
   secrets?: SecretBackend;
+  /** Provider events (never credentials). Default: none. */
+  logger?: Logger;
 }
 
 function requireSecrets(deps: ProviderDeps, id: string): SecretBackend {
@@ -73,7 +79,34 @@ export function buildProvider(config: ProviderConfig, deps: ProviderDeps): Provi
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: m.contextWindow,
         maxTokens: m.maxTokens,
+        ...(config.headers ? { headers: config.headers } : {}),
       }));
+      if (config.auth?.type === "iam-token-exchange") {
+        const tokens = createIamTokenExchangeAuth(config.auth, {
+          providerId: config.id,
+          ...(deps.awsCredentials ? { awsCredentials: deps.awsCredentials } : {}),
+          ...(deps.fetch ? { fetch: deps.fetch } : {}),
+          ...(deps.logger ? { logger: deps.logger } : {}),
+        });
+        const base = openAICompletionsApi();
+        const retrying = tokenRetryFetch({
+          origin: new URL(config.baseUrl).origin,
+          tokens,
+          ...(deps.fetch ? { fetch: deps.fetch } : {}),
+        });
+        return createProvider({
+          id: config.id,
+          baseUrl: config.baseUrl,
+          auth: { apiKey: tokens },
+          models,
+          api: {
+            stream: (model, context, options) =>
+              base.stream(model, context, { ...options, fetch: retrying }),
+            streamSimple: (model, context, options) =>
+              base.streamSimple(model, context, { ...options, fetch: retrying }),
+          },
+        });
+      }
       const auth = config.apiKeySecret
         ? secretApiKeyAuth(
             requireSecrets(deps, config.id),

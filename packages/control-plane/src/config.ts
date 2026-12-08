@@ -19,7 +19,7 @@ import { AuditConfigSchema, MAX_SECRET_CACHE_MS } from "@sb-agent-sandboxes/egre
 import { z } from "zod";
 import { validateAllowEntry } from "./auth/arn.js";
 import { normalizeFingerprint } from "./auth/mtls.js";
-import { DEFAULT_SIGV4_AUDIENCE, SIGV4_MAX_EXPIRES_SECONDS } from "./auth/sigv4.js";
+import { DEFAULT_SIGV4_AUDIENCE, isLoopback, SIGV4_MAX_EXPIRES_SECONDS } from "./auth/sigv4.js";
 
 const ScriptStepSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string() }),
@@ -61,27 +61,100 @@ export const AnthropicProviderSchema = z.object({
   apiKeySecret: SecretNameSchema,
 });
 
+const AwsRegionSchema = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "must be an AWS region");
+const IamRoleArnSchema = z
+  .string()
+  .regex(/^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@/-]+$/, "must be an IAM role ARN");
+
+/** RFC 9110 field name. */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/** Headers the provider or fetch owns; config may not set them. */
+const RESERVED_HEADERS = new Set(["authorization", "host", "content-length", "transfer-encoding"]);
+
 /**
- * pi-ai's OpenAI-compatible chat-completions API against any base URL
- * (OpenAI itself, vLLM, Ollama, a proxy). Models are listed explicitly
- * because a generic endpoint has no catalog.
+ * `openai-compatible` auth that trades the host's AWS identity for a
+ * short-lived bearer token (see `providers/iam-token-exchange.ts`): an empty
+ * SigV4-signed `POST` to the first token endpoint that answers, whose JSON
+ * response holds the token at `tokenField`. The URLs and role are operator
+ * values: keep them in the gitignored `sb.config.json`.
  */
-export const OpenAICompatibleProviderSchema = z.object({
-  id: ResourceNameSchema,
-  type: z.literal("openai-compatible"),
-  baseUrl: z.url({ protocol: /^https?$/ }),
-  /** Omit for keyless local servers. */
-  apiKeySecret: SecretNameSchema.optional(),
-  models: z
+export const IamTokenExchangeAuthSchema = z.object({
+  type: z.literal("iam-token-exchange"),
+  /** Tried in order; each is signed for its own region. https only (http for loopback, in tests). */
+  tokenEndpoints: z
     .array(
       z.object({
-        id: z.string().min(1),
-        contextWindow: z.number().int().positive().default(128_000),
-        maxTokens: z.number().int().positive().default(16_384),
+        url: z.url({ protocol: /^https?$/ }).refine((value) => {
+          const url = new URL(value);
+          return url.protocol === "https:" || isLoopback(url.hostname);
+        }, "must be https"),
+        region: AwsRegionSchema,
       }),
     )
     .min(1),
+  /** SigV4 service name the token endpoint verifies. */
+  service: z
+    .string()
+    .regex(/^[a-z0-9-]{1,64}$/)
+    .default("execute-api"),
+  /** Top-level field of the JSON response that holds the token. */
+  tokenField: z.string().min(1).max(128).default("token"),
+  /** Reuse a token for at most this long (and never past its JWT `exp` minus 30s). 0: per request. */
+  cacheSeconds: z.number().int().min(0).max(86_400).default(300),
+  /** Assume this role (from the host's identity) before signing. */
+  assumeRoleArn: IamRoleArnSchema.optional(),
 });
+export type IamTokenExchangeAuthConfig = z.infer<typeof IamTokenExchangeAuthSchema>;
+
+/**
+ * pi-ai's OpenAI-compatible chat-completions API against any base URL
+ * (OpenAI itself, vLLM, Ollama, a proxy, an enterprise gateway). Models are
+ * listed explicitly because a generic endpoint has no catalog.
+ */
+export const OpenAICompatibleProviderSchema = z
+  .object({
+    id: ResourceNameSchema,
+    type: z.literal("openai-compatible"),
+    baseUrl: z.url({ protocol: /^https?$/ }),
+    /** Omit for keyless local servers, or when `auth` is set. */
+    apiKeySecret: SecretNameSchema.optional(),
+    /** Instead of `apiKeySecret`: obtain the bearer token another way. */
+    auth: z.discriminatedUnion("type", [IamTokenExchangeAuthSchema]).optional(),
+    /** Extra static request headers, e.g. an API version. Public config: never a secret. */
+    headers: z
+      .record(
+        z.string().regex(HEADER_NAME, "must be an HTTP header name"),
+        z.string().regex(/^[\t\x20-\x7e]*$/, "must be printable ASCII"),
+      )
+      .optional(),
+    models: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          contextWindow: z.number().int().positive().default(128_000),
+          maxTokens: z.number().int().positive().default(16_384),
+        }),
+      )
+      .min(1),
+  })
+  .superRefine((p, ctx) => {
+    if (p.apiKeySecret !== undefined && p.auth !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["auth"],
+        message: "set either apiKeySecret or auth, not both",
+      });
+    }
+    for (const name of Object.keys(p.headers ?? {})) {
+      if (RESERVED_HEADERS.has(name.toLowerCase())) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["headers", name],
+          message: `${name} cannot be set in config`,
+        });
+      }
+    }
+  });
 
 /**
  * An enterprise LLM gateway authenticated by AWS SigV4 (PLAN.md, "LLM
@@ -104,10 +177,7 @@ export const SigV4GatewayProviderSchema = z
       .regex(/^[a-z0-9-]{1,64}$/)
       .optional(),
     /** Assume this role (from the host's identity) before signing. */
-    assumeRoleArn: z
-      .string()
-      .regex(/^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@/-]+$/, "must be an IAM role ARN")
-      .optional(),
+    assumeRoleArn: IamRoleArnSchema.optional(),
     /** bedrock only: use HTTP/1.1 (the AWS SDK's Bedrock client defaults to HTTP/2). */
     forceHttp1: z.boolean().default(false),
     models: z
@@ -230,8 +300,6 @@ const SandboxProviderSchema = z.discriminatedUnion("type", [
   }),
   FirecrackerSandboxSchema,
 ]);
-
-const AwsRegionSchema = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "must be an AWS region");
 
 /**
  * How API clients authenticate (docs/auth.md). Allowlists are operator
