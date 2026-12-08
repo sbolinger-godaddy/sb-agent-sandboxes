@@ -21,7 +21,7 @@
 - **An unprivileged uid/gid** for the VMs (config `uid`/`gid`), e.g. `useradd --system --uid 64000 --no-create-home --shell /usr/sbin/nologin sbfc`. It must not be 0.
 - **cgroup v2** mounted at `/sys/fs/cgroup`, and a parent cgroup for the VMs: `mkdir /sys/fs/cgroup/sb-firecracker` (or set `cgroupParent: null` to skip CPU and memory limits).
 - `iproute2`, `nftables` (`nft`), and GNU `cp` (for `--reflink=auto --sparse=always`).
-- A **short, symlink-free, absolute `stateDir`** on a filesystem with room for every sandbox's root filesystem and snapshots. The jail's Unix socket paths are built from it and must fit in 107 bytes; the provider refuses longer paths at startup. A filesystem with reflinks (XFS, btrfs) makes each sandbox's rootfs copy instant and shares unchanged blocks.
+- A **short, symlink-free, absolute `stateDir`** on a filesystem with room for every sandbox's root filesystem and snapshots. The jail's Unix socket paths are built from it and must fit in 107 bytes; the provider refuses longer paths at startup. A filesystem with reflinks (XFS, btrfs) makes each sandbox's rootfs copy instant and shares unchanged blocks. The AWS stack formats its state volume as XFS with reflinks ([aws.md](aws.md#the-host)).
 
 Config (`sb.config.json`):
 
@@ -94,7 +94,7 @@ The PLAN.md alternative, no guest network at all with an in-guest TCP-to-vsock f
 
 Snapshots must be restored on the same host with the same Firecracker version and CPU model. Moving them between hosts is the AWS slice's problem.
 
-**Idle → pause, and pause → delete, are the scheduler's job**, not the provider's. PLAN.md's lifecycle (idle timeout from the profile's `idleTimeoutSeconds`, retention after N days) belongs to a scheduler that calls `pause()`, `resume()` and `destroy()`. It is not built yet; it arrives with the AWS slice, together with snapshot upload to cheap storage. Until then, a sandbox runs until its session is archived.
+**Idle → pause, and pause → delete, are the scheduler's job**, not the provider's. The control plane's idle scheduler ([control-plane.md](control-plane.md#idle-scheduler)) calls `pause()` after `idle.timeoutSeconds` without activity (or the profile's `idleTimeoutSeconds`), resumes on the next message, and calls `destroy()` after `idle.deleteAfterSeconds` paused. `destroy()` on a paused sandbox frees its address slot like any other, including through `attach()` after a control plane restart. Snapshot upload to cheap storage is not built: snapshots stay on the host's state volume (see [aws.md](aws.md#snapshots-and-the-snapshot-bucket)).
 
 ## How CI tests it
 

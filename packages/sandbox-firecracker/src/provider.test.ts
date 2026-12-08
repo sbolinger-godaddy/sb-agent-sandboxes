@@ -358,6 +358,28 @@ describe("FirecrackerSandboxProvider (fake host)", () => {
     await sandbox.destroy();
   });
 
+  it("destroying a paused sandbox frees its address slot, also after a restart", async () => {
+    const p = provider();
+    const paused = await p.create(profile);
+    await paused.pause();
+    expect(await readdir(join(stateDir, "slots"))).toEqual(["0"]);
+    await paused.destroy();
+    expect(await readdir(join(stateDir, "slots"))).toEqual([]);
+    expect(await readdir(join(stateDir, "jail", "firecracker"))).toEqual([]);
+
+    // The idle scheduler deletes paused sandboxes after a control plane restart, through attach().
+    const again = await p.create(profile);
+    expect(egress.attached.get(again.id)?.host).toBe("198.18.0.1");
+    await again.pause();
+    const attached = await provider().attach(again.id, profile);
+    expect((await attached?.status())?.state).toBe("paused");
+    await attached?.destroy();
+    expect(await readdir(join(stateDir, "slots"))).toEqual([]);
+    expect(await readdir(join(stateDir, "sandboxes"))).toEqual([]);
+    const next = await p.create(profile);
+    expect(egress.attached.get(next.id)?.host).toBe("198.18.0.1");
+  });
+
   it("cleans up when the VM fails to start", async () => {
     world.failStartOnce();
     await expect(provider().create(profile)).rejects.toThrow(/boom/);

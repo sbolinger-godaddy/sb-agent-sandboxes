@@ -98,7 +98,7 @@ describe("local API", () => {
       body: JSON.stringify({ profile: "base" }),
     });
     expect(create.status).toBe(401);
-    expect((await sessions.list()).length).toBe(0);
+    expect((await sessions.list("operator")).length).toBe(0);
   });
 
   it("refuses browser origins and sends no CORS headers", async () => {
@@ -112,7 +112,7 @@ describe("local API", () => {
   });
 
   it("refuses an unauthenticated WebSocket subscription", async () => {
-    const created = await sessions.create("base");
+    const created = await sessions.create("operator", "base");
     const ws = new WebSocket(
       `${server.url.replace("http", "ws")}/v1/sessions/${created.id}/events`,
     );
@@ -186,10 +186,13 @@ describe("local API", () => {
     });
     expect(unknownProfile.status).toBe(400);
     expect((await api("/v1/sessions/42")).status).toBe(404);
-    const noQuestion = await api(`/v1/sessions/${(await sessions.create("base")).id}/answer`, {
-      method: "POST",
-      body: JSON.stringify({ text: "yes" }),
-    });
+    const noQuestion = await api(
+      `/v1/sessions/${(await sessions.create("operator", "base")).id}/answer`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text: "yes" }),
+      },
+    );
     expect(noQuestion.status).toBe(409);
     const wrongType = await api("/v1/sessions", {
       method: "POST",
@@ -197,6 +200,62 @@ describe("local API", () => {
       headers: { "content-type": "application/x-www-form-urlencoded" },
     });
     expect(wrongType.status).toBe(415);
+  });
+});
+
+describe("session binding", () => {
+  it("serves each principal only its own sessions", async () => {
+    // One server, two principals: the token names the principal.
+    const multi = await startApiServer({
+      sessions,
+      authenticator: {
+        authenticate: async (request) => {
+          const token = request.headers.authorization?.replace(/^Bearer /, "");
+          return token === "alice" || token === "bob" ? { id: token } : undefined;
+        },
+      },
+      logger,
+      host: "127.0.0.1",
+      port: 0,
+    });
+    try {
+      const as = (who: string, path: string, init: RequestInit = {}) =>
+        fetch(`${multi.url}${path}`, {
+          ...init,
+          headers: {
+            authorization: `Bearer ${who}`,
+            ...(init.body ? { "content-type": "application/json" } : {}),
+          },
+        });
+      const created = await as("alice", "/v1/sessions", {
+        method: "POST",
+        body: JSON.stringify({ profile: "base" }),
+      });
+      const { id } = (await created.json()) as { id: string };
+      expect((await as("alice", `/v1/sessions/${id}`)).status).toBe(200);
+
+      const bobList = (await (await as("bob", "/v1/sessions")).json()) as { sessions: unknown[] };
+      expect(bobList.sessions).toEqual([]);
+      expect((await as("bob", `/v1/sessions/${id}`)).status).toBe(404);
+      const message = await as("bob", `/v1/sessions/${id}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ text: "hi" }),
+      });
+      expect(message.status).toBe(404);
+      const archive = await as("bob", `/v1/sessions/${id}/archive`, { method: "POST" });
+      expect(archive.status).toBe(404);
+      const ws = new WebSocket(`${multi.url.replace("http", "ws")}/v1/sessions/${id}/events`, {
+        headers: { authorization: "Bearer bob" },
+      });
+      const status = await new Promise<number | undefined>((resolve) => {
+        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode));
+        ws.on("open", () => resolve(undefined));
+        ws.on("error", () => {});
+      });
+      expect(status).toBe(404);
+    } finally {
+      await multi.close();
+    }
   });
 });
 

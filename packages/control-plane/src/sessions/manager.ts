@@ -4,9 +4,11 @@
  * `harness.resume()`, so a run the previous process left unfinished (for
  * example, killed mid-tool-call) continues on its own.
  *
- * Trust: callers (the local API) are authenticated before they get here;
- * this layer does not check identity. Message text is passed to the model
- * and the transcript only, never logged.
+ * Trust: callers (the local API) are authenticated before they get here
+ * and pass their `Principal.id` as `owner`. Every session is bound to the
+ * principal that created it: another principal gets `not_found` for it, as
+ * for a session that does not exist, so it cannot even learn the id is taken.
+ * Message text is passed to the model and the transcript only, never logged.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
@@ -29,6 +31,7 @@ import {
   sandboxAgentExtension,
 } from "../agent/extension.js";
 import type { Logger } from "../log.js";
+import { IdleScheduler, type IdleSchedulerOptions } from "./idle.js";
 import { SandboxPool } from "./sandboxes.js";
 import { type SessionRecord, SessionsDoc } from "./store.js";
 
@@ -69,14 +72,32 @@ export interface SessionManagerOptions {
   logger: Logger;
   /** Shell for `bash` tool commands inside the sandbox. Default `["bash", "-c"]`. */
   shell?: readonly string[];
+  /** Clock for activity timestamps and the idle scheduler. Default `Date.now`. */
+  now?: () => number;
+  /** Pause idle sandboxes and delete long-paused ones (`idle.ts`). Off when absent. */
+  idle?: IdleSchedulerOptions;
 }
 
 export class SessionManager {
+  /** Present when `options.idle` is set. */
+  readonly idle: IdleScheduler | undefined;
+
   private constructor(
     readonly harness: Harness,
     private readonly pool: SandboxPool,
     private readonly options: SessionManagerOptions,
-  ) {}
+  ) {
+    this.idle = options.idle
+      ? new IdleScheduler(options.idle, {
+          sessions: this,
+          pool,
+          profiles: new Map(options.profiles.map((p) => [p.name, p])),
+          pauseResume: options.sandboxProvider.capabilities.pauseResume,
+          logger: options.logger,
+          ...(options.now ? { now: options.now } : {}),
+        })
+      : undefined;
+  }
 
   static async open(options: SessionManagerOptions): Promise<SessionManager> {
     const registry = createRegistry();
@@ -93,6 +114,7 @@ export class SessionManager {
       workdir: options.workdir,
       logger: options.logger,
       ...(options.shell ? { shell: options.shell } : {}),
+      ...(options.now ? { now: options.now } : {}),
     });
     const storage = await openNodeSqliteStorage(options.databasePath);
     harness = await Harness.open(
@@ -117,10 +139,15 @@ export class SessionManager {
     );
     const manager = new SessionManager(harness, pool, options);
     harness.resume();
+    manager.idle?.start();
     return manager;
   }
 
-  async create(profileName: string): Promise<SessionSummary> {
+  private get now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  async create(owner: string, profileName: string): Promise<SessionSummary> {
     if (!this.options.profiles.some((p) => p.name === profileName)) {
       throw new SessionError("unknown_profile", `unknown profile ${profileName}`);
     }
@@ -131,40 +158,46 @@ export class SessionManager {
         agent: { model: { provider, modelId: model }, cwd: this.options.workdir },
         init: async (tx, id) => {
           const doc = await tx.doc(SessionsDoc);
+          const now = this.now;
           doc.sessions[String(id)] = {
             id: String(id),
             profile: profileName,
-            createdAt: Date.now(),
+            createdAt: now,
             archived: false,
             sandbox: null,
+            owner,
+            activeAt: now,
+            pausedAt: null,
+            retiredSandbox: null,
           };
         },
       },
       ctx,
     );
-    const summary = await this.get(String(conversation.id));
+    const summary = await this.get(owner, String(conversation.id));
     this.options.logger.info("session created", { sessionId: summary.id, profile: profileName });
     return summary;
   }
 
-  async list(): Promise<SessionSummary[]> {
-    const doc = await this.harness.snapshot(SessionsDoc, ctx);
-    const records = Object.values(doc?.sessions ?? {}).sort((a, b) => Number(a.id) - Number(b.id));
+  /** The caller's own sessions. */
+  async list(owner: string): Promise<SessionSummary[]> {
+    const records = (await this.records()).filter((r) => r.owner === owner);
     return Promise.all(records.map((r) => this.summarize(r)));
   }
 
-  async get(id: string): Promise<SessionSummary> {
-    return this.summarize(await this.record(id));
+  async get(owner: string, id: string): Promise<SessionSummary> {
+    return this.summarize(await this.record(id, owner));
   }
 
   /**
    * Durably admits a user message. `requestId` makes retries idempotent: a
    * second submit with the same id returns the first submission.
    */
-  async send(id: string, text: string, requestId?: string): Promise<Submission> {
-    const record = await this.record(id);
+  async send(owner: string, id: string, text: string, requestId?: string): Promise<Submission> {
+    const record = await this.record(id, owner);
     if (record.archived) throw new SessionError("archived", `session ${id} is archived`);
-    const conversation = await this.conversation(id);
+    const conversation = await this.conversation(owner, id);
+    await this.touch(id);
     return conversation.submit(
       {
         type: "input",
@@ -176,11 +209,12 @@ export class SessionManager {
   }
 
   /** Answers the agent's open `ask_user` question. */
-  async answer(id: string, text: string): Promise<void> {
-    await this.record(id);
+  async answer(owner: string, id: string, text: string): Promise<void> {
+    await this.record(id, owner);
     const live = await this.harness.snapshot(LiveDoc, Number(id) as ConversationId, ctx);
     const slot = openQuestion(live);
     if (!slot?.taskId) throw new SessionError("no_question", `session ${id} has no open question`);
+    await this.touch(id);
     const result = await this.harness.signal(slot.taskId, AnswerSignal, ANSWER_KEY, { text }, ctx);
     if (result !== "delivered") {
       throw new SessionError(
@@ -191,20 +225,23 @@ export class SessionManager {
   }
 
   /** Stops any run, destroys the sandbox, and marks the session archived. The transcript stays. */
-  async archive(id: string): Promise<SessionSummary> {
-    await this.record(id);
-    await (await this.conversation(id)).abort(ctx);
-    await this.pool.release(id);
+  async archive(owner: string, id: string): Promise<SessionSummary> {
+    await this.record(id, owner);
+    // Archived first: a message arriving meanwhile is refused, and a tool
+    // call already running cannot create a sandbox (the pool checks the
+    // flag), so nothing outlives the release below.
     await this.harness.commit(async (tx) => {
       const session = (await tx.doc(SessionsDoc)).sessions[id];
       if (session) session.archived = true;
     }, ctx);
+    await (await this.conversation(owner, id)).abort(ctx);
+    await this.pool.release(id);
     this.options.logger.info("session archived", { sessionId: id });
-    return this.get(id);
+    return this.get(owner, id);
   }
 
-  async conversation(id: string): Promise<Conversation> {
-    await this.record(id);
+  async conversation(owner: string, id: string): Promise<Conversation> {
+    await this.record(id, owner);
     const conversation = await this.harness.conversation(Number(id) as ConversationId, ctx);
     if (!conversation) throw new SessionError("not_found", `session ${id} has no conversation`);
     return conversation;
@@ -212,14 +249,33 @@ export class SessionManager {
 
   /** Closes guest connections and the database. Sandboxes are left running for the next process. */
   async close(): Promise<void> {
+    await this.idle?.stop();
     await this.pool.close();
     await this.harness.close(ctx);
   }
 
-  private async record(id: string): Promise<SessionRecord> {
+  /** Every session record, oldest first. */
+  async records(): Promise<SessionRecord[]> {
+    const doc = await this.harness.snapshot(SessionsDoc, ctx);
+    return Object.values(doc?.sessions ?? {}).sort((a, b) => Number(a.id) - Number(b.id));
+  }
+
+  /** Records user input or agent activity now (the idle scheduler's clock starts again). */
+  async touch(id: string): Promise<void> {
+    const now = this.now;
+    await this.harness.commit(async (tx) => {
+      const session = (await tx.doc(SessionsDoc)).sessions[id];
+      if (session && session.activeAt < now) session.activeAt = now;
+    }, ctx);
+  }
+
+  /** A session's record; a session owned by another principal is reported as unknown. */
+  private async record(id: string, owner: string): Promise<SessionRecord> {
     const doc = await this.harness.snapshot(SessionsDoc, ctx);
     const record = /^\d+$/.test(id) ? doc?.sessions[id] : undefined;
-    if (!record) throw new SessionError("not_found", `unknown session ${id}`);
+    if (!record || record.owner !== owner) {
+      throw new SessionError("not_found", `unknown session ${id}`);
+    }
     return record;
   }
 

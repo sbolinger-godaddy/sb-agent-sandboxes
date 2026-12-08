@@ -17,6 +17,9 @@ import {
 } from "@sb-agent-sandboxes/core";
 import { AuditConfigSchema, MAX_SECRET_CACHE_MS } from "@sb-agent-sandboxes/egress-broker";
 import { z } from "zod";
+import { validateAllowEntry } from "./auth/arn.js";
+import { normalizeFingerprint } from "./auth/mtls.js";
+import { DEFAULT_SIGV4_AUDIENCE, SIGV4_MAX_EXPIRES_SECONDS } from "./auth/sigv4.js";
 
 const ScriptStepSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string() }),
@@ -81,17 +84,52 @@ export const OpenAICompatibleProviderSchema = z.object({
 });
 
 /**
- * RESERVED: an enterprise gateway authenticated by AWS SigV4 (PLAN.md,
- * "LLM providers"). Accepted by the schema so configs can be written ahead
- * of time; building it fails with `UnsupportedError` until implemented.
+ * An enterprise LLM gateway authenticated by AWS SigV4 (PLAN.md, "LLM
+ * providers"): a thin auth layer over the `format` the gateway speaks. See
+ * `providers/sigv4.ts`. The URL and role are operator values: keep them in
+ * the gitignored `sb.config.json`.
  */
-export const SigV4GatewayProviderSchema = z.object({
-  id: ResourceNameSchema,
-  type: z.literal("sigv4-gateway"),
-  baseUrl: z.url({ protocol: /^https$/ }),
-  region: z.string().min(1),
-  service: z.string().min(1).default("execute-api"),
-});
+export const SigV4GatewayProviderSchema = z
+  .object({
+    id: ResourceNameSchema,
+    type: z.literal("sigv4-gateway"),
+    /** `openai-compatible` (chat completions) or `bedrock` (Bedrock ConverseStream). */
+    format: z.enum(["openai-compatible", "bedrock"]),
+    /** The gateway, e.g. `https://llm-gateway.example.com/v1` (openai) or its Bedrock endpoint. */
+    baseUrl: z.url({ protocol: /^https$/ }),
+    region: z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "must be an AWS region"),
+    /** SigV4 service name. openai-compatible: default `execute-api`; bedrock: always `bedrock`. */
+    service: z
+      .string()
+      .regex(/^[a-z0-9-]{1,64}$/)
+      .optional(),
+    /** Assume this role (from the host's identity) before signing. */
+    assumeRoleArn: z
+      .string()
+      .regex(/^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@/-]+$/, "must be an IAM role ARN")
+      .optional(),
+    /** bedrock only: use HTTP/1.1 (the AWS SDK's Bedrock client defaults to HTTP/2). */
+    forceHttp1: z.boolean().default(false),
+    models: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          contextWindow: z.number().int().positive().default(200_000),
+          maxTokens: z.number().int().positive().default(16_384),
+          reasoning: z.boolean().default(false),
+        }),
+      )
+      .min(1),
+  })
+  .superRefine((p, ctx) => {
+    if (p.format === "bedrock" && p.service !== undefined && p.service !== "bedrock") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["service"],
+        message: "the bedrock format is signed by the AWS SDK as service bedrock",
+      });
+    }
+  });
 
 export const ProviderConfigSchema = z.discriminatedUnion("type", [
   FakeProviderSchema,
@@ -107,6 +145,18 @@ const SecretBackendSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("file"), path: z.string().min(1) }),
   /** Variables of the control plane process starting with `prefix`. */
   z.object({ type: z.literal("env"), prefix: z.string().min(1).default("SB_SECRET_") }),
+  /**
+   * AWS Secrets Manager: secret `NAME` is `<prefix>/NAME`, read with the
+   * default credential chain (the instance role on the sandbox host).
+   */
+  z.object({
+    type: z.literal("aws-secrets-manager"),
+    prefix: z.string().min(1),
+    /** Default: the SDK's region (`AWS_REGION`, the shared config, or IMDS). */
+    region: z.string().min(1).optional(),
+    /** In-memory cache lifetime; 0 reads Secrets Manager on every use. Default 60s. */
+    cacheTtlMs: z.number().int().min(0).max(300_000).default(60_000),
+  }),
 ]);
 
 /**
@@ -181,6 +231,67 @@ const SandboxProviderSchema = z.discriminatedUnion("type", [
   FirecrackerSandboxSchema,
 ]);
 
+const AwsRegionSchema = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "must be an AWS region");
+
+/**
+ * How API clients authenticate (docs/auth.md). Allowlists are operator
+ * values: keep them in the gitignored `sb.config.json`, never in the repo.
+ */
+export const ApiAuthSchema = z.discriminatedUnion("type", [
+  /** One local operator token in `<stateDir>/api-token` (default). */
+  z.object({ type: z.literal("token") }),
+  /** Whitelisted AWS principals, proven by a presigned `sts:GetCallerIdentity`. */
+  z.object({
+    type: z.literal("sigv4"),
+    region: AwsRegionSchema,
+    /** IAM user ARNs, IAM role ARNs (any session), or single assumed-role session ARNs. */
+    allow: z
+      .array(
+        z.string().superRefine((entry, ctx) => {
+          try {
+            validateAllowEntry(entry);
+          } catch (error) {
+            ctx.addIssue({ code: "custom", message: (error as Error).message });
+          }
+        }),
+      )
+      .min(1),
+    /** Signed into every token, so tokens for this API are useless elsewhere. */
+    audience: z
+      .string()
+      .regex(/^[A-Za-z0-9._:-]{1,128}$/)
+      .default(DEFAULT_SIGV4_AUDIENCE),
+    /** Default the regional endpoint; set to an STS VPC endpoint's URL to keep it private. */
+    stsEndpoint: z.url({ protocol: /^https$/ }).optional(),
+    maxClockSkewSeconds: z.number().int().min(0).max(SIGV4_MAX_EXPIRES_SECONDS).default(30),
+    /**
+     * `session` (default): sessions belong to the exact assumed-role session
+     * (the person). `role`: shared by everyone who assumes an allowed role.
+     */
+    bindTo: z.enum(["session", "role"]).default("session"),
+  }),
+  /** HTTPS with a required client certificate, pinned by SHA-256 fingerprint. */
+  z.object({
+    type: z.literal("mtls"),
+    certPath: z.string().min(1),
+    keyPath: z.string().min(1),
+    /** Also require client chains to verify against this CA. */
+    clientCaPath: z.string().min(1).optional(),
+    allow: z
+      .array(
+        z.string().superRefine((value, ctx) => {
+          try {
+            normalizeFingerprint(value);
+          } catch (error) {
+            ctx.addIssue({ code: "custom", message: (error as Error).message });
+          }
+        }),
+      )
+      .min(1),
+  }),
+]);
+export type ApiAuthConfig = z.infer<typeof ApiAuthSchema>;
+
 export const ConfigSchema = z
   .object({
     /** Where the conversation database, API token and sandbox sockets live. */
@@ -190,6 +301,7 @@ export const ConfigSchema = z
         /** Loopback only; the API is never exposed on another interface. */
         host: z.enum(["127.0.0.1", "::1"]).default("127.0.0.1"),
         port: z.number().int().min(0).max(65535).default(7878),
+        auth: ApiAuthSchema.default({ type: "token" }),
       })
       .prefault({}),
     sandbox: SandboxProviderSchema,
@@ -202,6 +314,25 @@ export const ConfigSchema = z
     defaultModel: z.object({ provider: ResourceNameSchema, model: z.string().min(1) }),
     /** Working directory of the agent inside the sandbox. */
     workdir: z.string().startsWith("/").default("/workspace"),
+    /**
+     * The idle scheduler (PLAN.md "Lifecycle"): pause a sandbox after
+     * `timeoutSeconds` without agent activity or user input (a profile's
+     * `idleTimeoutSeconds` overrides it), delete it after `deleteAfterSeconds`
+     * paused. Needs a substrate with pause/resume (Firecracker); on Docker it
+     * never pauses anything.
+     */
+    idle: z
+      .object({
+        enabled: z.boolean().default(true),
+        timeoutSeconds: z.number().int().positive().default(600),
+        deleteAfterSeconds: z
+          .number()
+          .int()
+          .positive()
+          .default(7 * 24 * 3600),
+        checkIntervalSeconds: z.number().int().min(1).max(3600).default(30),
+      })
+      .prefault({}),
   })
   .superRefine((config, ctx) => {
     const unique = (names: string[], path: string) => {
@@ -291,6 +422,17 @@ export function parseConfig(raw: unknown, baseDir: string): ResolvedConfig {
     ...(config.secrets?.type === "file"
       ? { secrets: { ...config.secrets, path: resolve(baseDir, config.secrets.path) } }
       : {}),
+    api: { ...config.api, auth: resolveAuthPaths(config.api.auth, baseDir) },
+  };
+}
+
+function resolveAuthPaths(auth: ApiAuthConfig, baseDir: string): ApiAuthConfig {
+  if (auth.type !== "mtls") return auth;
+  return {
+    ...auth,
+    certPath: resolve(baseDir, auth.certPath),
+    keyPath: resolve(baseDir, auth.keyPath),
+    ...(auth.clientCaPath ? { clientCaPath: resolve(baseDir, auth.clientCaPath) } : {}),
   };
 }
 

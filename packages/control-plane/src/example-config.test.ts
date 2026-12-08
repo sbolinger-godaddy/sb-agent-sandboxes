@@ -30,3 +30,14 @@ describe("sb.config.example.json", () => {
     expect(config.egress.stateDir).toBe("/repo/.sb-state/egress");
   });
 });
+
+describe("infra/config/sb.config.host.example.json", () => {
+  it("is a valid config for the AWS host: Firecracker, Secrets Manager, SigV4", async () => {
+    const url = new URL("../../../infra/config/sb.config.host.example.json", import.meta.url);
+    const config = parseConfig(JSON.parse(await readFile(url, "utf8")), "/etc/sb");
+    expect(config.sandbox.type).toBe("firecracker");
+    expect(config.secrets?.type).toBe("aws-secrets-manager");
+    expect(config.api.auth.type).toBe("sigv4");
+    expect(config.providers.map((p) => p.type)).toContain("sigv4-gateway");
+  });
+});

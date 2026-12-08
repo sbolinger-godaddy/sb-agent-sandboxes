@@ -1,0 +1,2341 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`stack snapshots > host matches its snapshot 1`] = `
+{
+  "Outputs": {
+    "ArtifactBucket": {
+      "Value": "sb-artifacts-123456789012-us-east-1",
+    },
+    "HostInstanceId": {
+      "Value": {
+        "Ref": "Host",
+      },
+    },
+  },
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>",
+    },
+  },
+  "Resources": {
+    "Host": {
+      "DependsOn": [
+        "HostRoleDefaultPolicy61397894",
+        "HostRole96745B4B",
+      ],
+      "Properties": {
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "DeleteOnTermination": true,
+              "Encrypted": true,
+              "VolumeSize": 50,
+              "VolumeType": "gp3",
+            },
+          },
+        ],
+        "DisableApiTermination": true,
+        "IamInstanceProfile": {
+          "Ref": "HostProfile",
+        },
+        "ImageId": "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+        "InstanceType": "c7i.metal-24xl",
+        "LaunchTemplate": {
+          "LaunchTemplateId": {
+            "Ref": "HostLaunchTemplate",
+          },
+          "Version": {
+            "Fn::GetAtt": [
+              "HostLaunchTemplate",
+              "LatestVersionNumber",
+            ],
+          },
+        },
+        "Monitoring": true,
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "HostSgFEF2A25E",
+              "GroupId",
+            ],
+          },
+        ],
+        "SubnetId": {
+          "Fn::ImportValue": "sb-network:ExportsOutputRefVpcprivateSubnet1SubnetCEAD37168693D373",
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-sandbox-host",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "UserData": {
+          "Fn::Base64": "#!/bin/bash
+# sb sandbox host: configured by the update-host SSM document (see docs/aws.md).
+systemctl enable --now amazon-ssm-agent",
+        },
+      },
+      "Type": "AWS::EC2::Instance",
+    },
+    "HostLaunchTemplate": {
+      "Properties": {
+        "LaunchTemplateData": {
+          "MetadataOptions": {
+            "HttpEndpoint": "enabled",
+            "HttpPutResponseHopLimit": 1,
+            "HttpTokens": "required",
+            "InstanceMetadataTags": "disabled",
+          },
+        },
+      },
+      "Type": "AWS::EC2::LaunchTemplate",
+    },
+    "HostProfile": {
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "HostRole96745B4B",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::InstanceProfile",
+    },
+    "HostRole96745B4B": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Description": "sb-agent-sandboxes sandbox host",
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/AmazonSSMManagedInstanceCore",
+              ],
+            ],
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "HostRoleDefaultPolicy61397894": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "s3:ListBucket",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:s3:::sb-artifacts-123456789012-us-east-1",
+                "arn:aws:s3:::sb-snapshots-123456789012-us-east-1",
+              ],
+            },
+            {
+              "Action": "s3:GetObject",
+              "Effect": "Allow",
+              "Resource": "arn:aws:s3:::sb-artifacts-123456789012-us-east-1/*",
+            },
+            {
+              "Action": [
+                "s3:AbortMultipartUpload",
+                "s3:DeleteObject",
+                "s3:GetObject",
+                "s3:PutObject",
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:s3:::sb-snapshots-123456789012-us-east-1/*",
+            },
+            {
+              "Action": "logs:DescribeLogStreams",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane:*",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit:*",
+              ],
+            },
+            {
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents",
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/control-plane:log-stream:*",
+                "arn:aws:logs:us-east-1:123456789012:log-group:/sb/egress-audit:log-stream:*",
+              ],
+            },
+            {
+              "Action": [
+                "secretsmanager:DescribeSecret",
+                "secretsmanager:GetSecretValue",
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:sb/*",
+            },
+            {
+              "Action": "secretsmanager:ListSecrets",
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "HostRoleDefaultPolicy61397894",
+        "Roles": [
+          {
+            "Ref": "HostRole96745B4B",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "HostSgFEF2A25E": {
+      "Properties": {
+        "GroupDescription": "Sandbox host: no inbound rules; outbound HTTPS/HTTP for AWS APIs and the egress broker",
+        "SecurityGroupEgress": [
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTPS",
+            "FromPort": 443,
+            "IpProtocol": "tcp",
+            "ToPort": 443,
+          },
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTP (dnf mirrors)",
+            "FromPort": 80,
+            "IpProtocol": "tcp",
+            "ToPort": 80,
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Fn::ImportValue": "sb-network:ExportsOutputRefVpc8378EB38272D6E3A",
+        },
+      },
+      "Type": "AWS::EC2::SecurityGroup",
+    },
+    "HostSgtosbnetworkEndpointSgEA8ABF30443E1D2E67A": {
+      "Properties": {
+        "Description": "VPC endpoints",
+        "DestinationSecurityGroupId": {
+          "Fn::ImportValue": "sb-network:ExportsOutputFnGetAttEndpointSg9223A863GroupId8488E5B3",
+        },
+        "FromPort": 443,
+        "GroupId": {
+          "Fn::GetAtt": [
+            "HostSgFEF2A25E",
+            "GroupId",
+          ],
+        },
+        "IpProtocol": "tcp",
+        "ToPort": 443,
+      },
+      "Type": "AWS::EC2::SecurityGroupEgress",
+    },
+    "OperatorPolicy63C1EB6F": {
+      "Properties": {
+        "Description": "sb-agent-sandboxes operators: port-forward to the control plane API over SSM",
+        "Path": "/",
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "ssm:StartSession",
+              "Condition": {
+                "BoolIfExists": {
+                  "ssm:SessionDocumentAccessCheck": "true",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ssm:us-east-1:123456789012:document/sb-api-port-forward",
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:aws:ec2:us-east-1:123456789012:instance/",
+                      {
+                        "Ref": "Host",
+                      },
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": "ssm:SendCommand",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ssm:us-east-1:123456789012:document/sb-update-host",
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:aws:ec2:us-east-1:123456789012:instance/",
+                      {
+                        "Ref": "Host",
+                      },
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": [
+                "ssm:ResumeSession",
+                "ssm:TerminateSession",
+                "ssmmessages:OpenDataChannel",
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "ssm:resourceTag/aws:ssmmessages:session-id": "\${aws:userid}",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": "arn:aws:ssm:us-east-1:123456789012:session/*",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Roles": [
+          "REPLACE_ME-operator-role",
+        ],
+      },
+      "Type": "AWS::IAM::ManagedPolicy",
+    },
+    "PortForwardDocument": {
+      "Properties": {
+        "Content": {
+          "description": "Forward a local port to the control plane API on the sandbox host's loopback.",
+          "parameters": {
+            "localPortNumber": {
+              "allowedPattern": "^([1-9][0-9]{0,4})$",
+              "default": "7878",
+              "description": "Port on the operator's machine",
+              "type": "String",
+            },
+          },
+          "properties": {
+            "localPortNumber": "{{ localPortNumber }}",
+            "portNumber": "7878",
+            "type": "LocalPortForwarding",
+          },
+          "schemaVersion": "1.0",
+          "sessionType": "Port",
+        },
+        "DocumentType": "Session",
+        "Name": "sb-api-port-forward",
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::SSM::Document",
+    },
+    "StateVolumeA8B4929E": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AvailabilityZone": "us-east-1a",
+        "Encrypted": true,
+        "Iops": 3000,
+        "MultiAttachEnabled": false,
+        "Size": 500,
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "Throughput": 250,
+        "VolumeType": "gp3",
+      },
+      "Type": "AWS::EC2::Volume",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "StateVolumeAttachment": {
+      "Properties": {
+        "Device": "/dev/sdf",
+        "InstanceId": {
+          "Ref": "Host",
+        },
+        "VolumeId": {
+          "Ref": "StateVolumeA8B4929E",
+        },
+      },
+      "Type": "AWS::EC2::VolumeAttachment",
+    },
+    "UpdateHostAssociation": {
+      "Properties": {
+        "AssociationName": "sb-configure-host",
+        "DocumentVersion": "$LATEST",
+        "MaxConcurrency": "1",
+        "MaxErrors": "0",
+        "Name": {
+          "Ref": "UpdateHostDocument",
+        },
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "Targets": [
+          {
+            "Key": "InstanceIds",
+            "Values": [
+              {
+                "Ref": "Host",
+              },
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::SSM::Association",
+    },
+    "UpdateHostDocument": {
+      "Properties": {
+        "Content": {
+          "description": "Configure the sandbox host: install pinned software, pull the control plane bundle, images and config from the artifact bucket, and (re)start the control plane. Idempotent.",
+          "mainSteps": [
+            {
+              "action": "aws:runShellScript",
+              "inputs": {
+                "runCommand": [
+                  "set -euo pipefail",
+                  "install -d -m 0700 /etc/sb /opt/sb",
+                  {
+                    "Fn::Join": [
+                      "",
+                      [
+                        "cat > /etc/sb/bootstrap.env <<'ENV'
+SB_ARTIFACT_BUCKET=sb-artifacts-123456789012-us-east-1
+SB_REGION=us-east-1
+SB_STATE_VOLUME_ID=",
+                        {
+                          "Ref": "StateVolumeA8B4929E",
+                        },
+                        "
+SB_SANDBOX_UID=64000
+SB_NODE_VERSION=22.23.5
+SB_NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+SB_FC_VERSION=1.18.0
+SB_FC_SHA256=1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
+SB_LOG_GROUP=/sb/control-plane
+SB_AUDIT_LOG_GROUP=/sb/egress-audit
+SB_STATE_MOUNT=/srv/sb
+SB_APP_DIR=/opt/sb/app
+SB_IMAGES_DIR=/srv/sb/images
+SB_CONFIG_PATH=/etc/sb/sb.config.json
+SB_LOG_PATH=/var/log/sb/control-plane.log
+SB_AUDIT_LOG_PATH=/srv/sb/state/egress/egress-audit.jsonl
+SB_KEY_CONTROL_PLANE=control-plane/sb.tgz
+SB_KEY_IMAGES_PREFIX=images/
+SB_KEY_MANIFEST=images/manifest.json
+SB_KEY_HOST_CONFIG=config/sb.config.json
+ENV",
+                      ],
+                    ],
+                  },
+                  "cat > /opt/sb/bootstrap.sh <<'SB_BOOTSTRAP'
+#!/usr/bin/env bash
+# Sandbox host bootstrap (Amazon Linux 2023, x86_64). Runs from user data on
+# first boot and again from the \`<name>-update-host\` SSM document; every step
+# is idempotent. It:
+#   1. formats (XFS, once) and mounts the state volume at /srv/sb;
+#   2. installs nftables, iproute and the CloudWatch agent from the distro,
+#      and Node.js and Firecracker + jailer from upstream, each checked
+#      against a pinned SHA-256;
+#   3. creates the unprivileged \`sbfc\` uid/gid Firecracker runs as, and the
+#      parent cgroup;
+#   4. pulls the guest images, the control plane bundle and its config from
+#      the artifact bucket, verifying the images against their manifest;
+#   5. ships the control plane log and the egress audit log to CloudWatch;
+#   6. runs the control plane as the \`sb\` systemd service, as root (jailer,
+#      taps and nftables need it; Firecracker itself never runs as root).
+#
+# Arguments come from the stack as environment variables (see host-stack.ts);
+# none is secret. Secrets are read at run time from Secrets Manager by the
+# control plane, never here.
+set -euo pipefail
+exec > >(tee -a /var/log/sb-bootstrap.log) 2>&1
+echo "sb-bootstrap: $(date -u +%FT%TZ) starting"
+
+: "\${SB_ARTIFACT_BUCKET:?}" "\${SB_REGION:?}" "\${SB_STATE_VOLUME_ID:?}" "\${SB_SANDBOX_UID:?}"
+: "\${SB_NODE_VERSION:?}" "\${SB_NODE_SHA256:?}" "\${SB_FC_VERSION:?}" "\${SB_FC_SHA256:?}"
+: "\${SB_LOG_GROUP:?}" "\${SB_AUDIT_LOG_GROUP:?}"
+: "\${SB_STATE_MOUNT:?}" "\${SB_APP_DIR:?}" "\${SB_IMAGES_DIR:?}" "\${SB_CONFIG_PATH:?}" "\${SB_LOG_PATH:?}" "\${SB_AUDIT_LOG_PATH:?}"
+: "\${SB_KEY_CONTROL_PLANE:?}" "\${SB_KEY_IMAGES_PREFIX:?}" "\${SB_KEY_MANIFEST:?}" "\${SB_KEY_HOST_CONFIG:?}"
+export AWS_REGION="$SB_REGION" AWS_DEFAULT_REGION="$SB_REGION"
+s3="s3://\${SB_ARTIFACT_BUCKET}"
+
+# --- 1. State volume: the dedicated EBS volume the stack attached.
+# NVMe EBS devices carry the volume id (without the dash) as their serial;
+# the attachment can land a little after boot.
+dev="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_\${SB_STATE_VOLUME_ID/-/}"
+for _ in $(seq 1 60); do [ -e "$dev" ] && break; sleep 5; done
+[ -e "$dev" ] || { echo "sb-bootstrap: state volume \${SB_STATE_VOLUME_ID} is not attached" >&2; exit 1; }
+dev="$(readlink -f "$dev")"
+# Format only a blank device: never reformat a volume that holds sandboxes.
+if ! blkid -o value -s TYPE "$dev" > /dev/null 2>&1; then
+  echo "sb-bootstrap: formatting $dev as XFS (reflink on)"
+  mkfs.xfs -m reflink=1 -L sb-state "$dev"
+fi
+fstype="$(blkid -o value -s TYPE "$dev")"
+[ "$fstype" = "xfs" ] || { echo "sb-bootstrap: $dev is $fstype, expected xfs; not touching it" >&2; exit 1; }
+mkdir -p "$SB_STATE_MOUNT"
+uuid="$(blkid -o value -s UUID "$dev")"
+grep -q "UUID=$uuid" /etc/fstab || echo "UUID=$uuid $SB_STATE_MOUNT xfs defaults,nofail,noatime 0 2" >> /etc/fstab
+mountpoint -q "$SB_STATE_MOUNT" || mount "$SB_STATE_MOUNT"
+chmod 0700 "$SB_STATE_MOUNT"
+
+# --- 2. Packages.
+dnf install -y --setopt=install_weak_deps=False nftables iproute tar xz amazon-cloudwatch-agent
+modprobe kvm_intel 2> /dev/null || modprobe kvm_amd 2> /dev/null || true
+[ -e /dev/kvm ] || { echo "sb-bootstrap: /dev/kvm is missing: use a .metal or nested-virtualization instance type" >&2; exit 1; }
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+fetch() { curl -sSfL --retry 3 -o "$1" "$2"; }
+
+if [ "$(/usr/local/bin/node --version 2> /dev/null || true)" != "v\${SB_NODE_VERSION}" ]; then
+  tarball="node-v\${SB_NODE_VERSION}-linux-x64.tar.xz"
+  fetch "$work/$tarball" "https://nodejs.org/dist/v\${SB_NODE_VERSION}/\${tarball}"
+  echo "\${SB_NODE_SHA256}  $work/$tarball" | sha256sum --check
+  tar -xJf "$work/$tarball" -C /usr/local --strip-components=1 --no-same-owner
+fi
+
+if ! /usr/local/bin/firecracker --version 2> /dev/null | grep -q "v\${SB_FC_VERSION}"; then
+  tgz="firecracker-v\${SB_FC_VERSION}-x86_64.tgz"
+  fetch "$work/$tgz" "https://github.com/firecracker-microvm/firecracker/releases/download/v\${SB_FC_VERSION}/\${tgz}"
+  echo "\${SB_FC_SHA256}  $work/$tgz" | sha256sum --check
+  tar -xzf "$work/$tgz" -C "$work"
+  rel="$work/release-v\${SB_FC_VERSION}-x86_64"
+  (cd "$rel" && sha256sum --check --ignore-missing SHA256SUMS)
+  install -m 0755 "$rel/firecracker-v\${SB_FC_VERSION}-x86_64" /usr/local/bin/firecracker
+  install -m 0755 "$rel/jailer-v\${SB_FC_VERSION}-x86_64" /usr/local/bin/jailer
+fi
+
+# --- 3. The unprivileged identity Firecracker runs as, and the VM cgroup parent.
+getent group sbfc > /dev/null || groupadd --system --gid "$SB_SANDBOX_UID" sbfc
+id sbfc > /dev/null 2>&1 || useradd --system --uid "$SB_SANDBOX_UID" --gid "$SB_SANDBOX_UID" \\
+  --no-create-home --shell /usr/sbin/nologin sbfc
+cat > /etc/systemd/system/sb-cgroup.service << 'UNIT'
+[Unit]
+Description=cgroup v2 parent for sandbox VMs
+Before=sb.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/mkdir -p /sys/fs/cgroup/sb-firecracker
+ExecStart=/usr/bin/sh -c 'echo "+cpu +memory" > /sys/fs/cgroup/cgroup.subtree_control'
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# --- 4. Artifacts: guest images (checked against their manifest), app, config.
+mkdir -p "$SB_IMAGES_DIR"
+aws s3 cp --only-show-errors "$s3/$SB_KEY_MANIFEST" "$work/manifest.json"
+aws s3 sync --only-show-errors --exact-timestamps "$s3/$SB_KEY_IMAGES_PREFIX" "$SB_IMAGES_DIR/"
+/usr/local/bin/node - "$work/manifest.json" "$SB_IMAGES_DIR" << 'JS'
+const { createHash } = require("node:crypto");
+const { createReadStream, readFileSync } = require("node:fs");
+const [manifestPath, dir] = process.argv.slice(2);
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+const files = [manifest.kernel, ...Object.values(manifest.layers)];
+(async () => {
+  for (const { file, sha256 } of files) {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(\`\${dir}/\${file}\`)) hash.update(chunk);
+    if (hash.digest("hex") !== sha256) throw new Error(\`checksum mismatch for \${file}\`);
+    console.log(\`sb-bootstrap: verified \${file}\`);
+  }
+})().catch((e) => { console.error(e.message); process.exit(1); });
+JS
+chmod -R go-rwx "$SB_IMAGES_DIR"
+
+aws s3 cp --only-show-errors "$s3/$SB_KEY_CONTROL_PLANE" "$work/sb.tgz"
+rm -rf "$SB_APP_DIR.new" && mkdir -p "$SB_APP_DIR.new"
+tar -xzf "$work/sb.tgz" -C "$SB_APP_DIR.new" --no-same-owner
+rm -rf "$SB_APP_DIR.old"; [ -d "$SB_APP_DIR" ] && mv "$SB_APP_DIR" "$SB_APP_DIR.old"
+mv "$SB_APP_DIR.new" "$SB_APP_DIR"
+
+install -d -m 0700 "$(dirname "$SB_CONFIG_PATH")"
+aws s3 cp --only-show-errors "$s3/$SB_KEY_HOST_CONFIG" "$SB_CONFIG_PATH"
+chmod 0600 "$SB_CONFIG_PATH"
+
+# --- 5. Logs: the control plane's stderr and the egress audit log, each to its own group.
+install -d -m 0700 "$(dirname "$SB_LOG_PATH")"
+cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json << JSON
+{
+  "agent": { "run_as_user": "root" },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          { "file_path": "\${SB_LOG_PATH}", "log_group_name": "\${SB_LOG_GROUP}", "log_stream_name": "{instance_id}", "retention_in_days": -1 },
+          { "file_path": "\${SB_AUDIT_LOG_PATH}", "log_group_name": "\${SB_AUDIT_LOG_GROUP}", "log_stream_name": "{instance_id}", "retention_in_days": -1 }
+        ]
+      }
+    }
+  }
+}
+JSON
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \\
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+cat > /etc/logrotate.d/sb << ROTATE
+\${SB_LOG_PATH} \${SB_AUDIT_LOG_PATH} {
+  daily
+  rotate 7
+  compress
+  missingok
+  notifempty
+  copytruncate
+}
+ROTATE
+
+# --- 6. The control plane.
+cat > /etc/systemd/system/sb.service << UNIT
+[Unit]
+Description=sb-agent-sandboxes control plane
+After=network-online.target sb-cgroup.service
+Wants=network-online.target
+Requires=sb-cgroup.service
+RequiresMountsFor=\${SB_STATE_MOUNT}
+
+[Service]
+# Root: jailer (chroot, mknod, privilege drop), tap devices and nftables.
+# Firecracker itself runs as sbfc. See docs/aws.md for the intended split.
+User=root
+Environment=AWS_REGION=\${SB_REGION}
+Environment=NODE_ENV=production
+ExecStart=/usr/local/bin/node \${SB_APP_DIR}/bin/sb.mjs --config \${SB_CONFIG_PATH} serve
+StandardOutput=append:\${SB_LOG_PATH}
+StandardError=append:\${SB_LOG_PATH}
+Restart=on-failure
+RestartSec=5
+# Sandboxes outlive the control plane process; never kill VMs on restart.
+KillMode=process
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now sb-cgroup.service
+systemctl enable sb.service
+systemctl restart sb.service
+echo "sb-bootstrap: $(date -u +%FT%TZ) done"
+SB_BOOTSTRAP",
+                  "chmod 0700 /opt/sb/bootstrap.sh",
+                  "set -a; . /etc/sb/bootstrap.env; set +a; exec /opt/sb/bootstrap.sh",
+                ],
+                "timeoutSeconds": "3600",
+              },
+              "name": "bootstrap",
+            },
+          ],
+          "schemaVersion": "2.2",
+        },
+        "DocumentType": "Command",
+        "Name": "sb-update-host",
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:component",
+            "Value": "sandbox-host",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "UpdateMethod": "NewVersion",
+      },
+      "Type": "AWS::SSM::Document",
+    },
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                  ],
+                  {
+                    "Ref": "BootstrapVersion",
+                  },
+                ],
+              },
+            ],
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI.",
+        },
+      ],
+    },
+  },
+}
+`;
+
+exports[`stack snapshots > network matches its snapshot 1`] = `
+{
+  "Outputs": {
+    "ExportsOutputFnGetAttEndpointSg9223A863GroupId8488E5B3": {
+      "Export": {
+        "Name": "sb-network:ExportsOutputFnGetAttEndpointSg9223A863GroupId8488E5B3",
+      },
+      "Value": {
+        "Fn::GetAtt": [
+          "EndpointSg9223A863",
+          "GroupId",
+        ],
+      },
+    },
+    "ExportsOutputRefVpc8378EB38272D6E3A": {
+      "Export": {
+        "Name": "sb-network:ExportsOutputRefVpc8378EB38272D6E3A",
+      },
+      "Value": {
+        "Ref": "Vpc8378EB38",
+      },
+    },
+    "ExportsOutputRefVpcprivateSubnet1SubnetCEAD37168693D373": {
+      "Export": {
+        "Name": "sb-network:ExportsOutputRefVpcprivateSubnet1SubnetCEAD37168693D373",
+      },
+      "Value": {
+        "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+      },
+    },
+  },
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>",
+    },
+  },
+  "Resources": {
+    "CustomVpcRestrictDefaultSGCustomResourceProviderHandlerDC833E5E": {
+      "DependsOn": [
+        "CustomVpcRestrictDefaultSGCustomResourceProviderRole26592FE0",
+      ],
+      "Properties": {
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-123456789012-us-east-1",
+          "S3Key": "<asset-hash>.zip",
+        },
+        "Description": "Lambda function for removing all inbound/outbound rules from the VPC default security group",
+        "Handler": "__entrypoint__.handler",
+        "MemorySize": 128,
+        "Role": {
+          "Fn::GetAtt": [
+            "CustomVpcRestrictDefaultSGCustomResourceProviderRole26592FE0",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs24.x",
+        "Timeout": 900,
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "CustomVpcRestrictDefaultSGCustomResourceProviderRole26592FE0": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:\${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+          },
+        ],
+        "Policies": [
+          {
+            "PolicyDocument": {
+              "Statement": [
+                {
+                  "Action": [
+                    "ec2:AuthorizeSecurityGroupIngress",
+                    "ec2:AuthorizeSecurityGroupEgress",
+                    "ec2:RevokeSecurityGroupIngress",
+                    "ec2:RevokeSecurityGroupEgress",
+                  ],
+                  "Effect": "Allow",
+                  "Resource": [
+                    {
+                      "Fn::Join": [
+                        "",
+                        [
+                          "arn:aws:ec2:us-east-1:123456789012:security-group/",
+                          {
+                            "Fn::GetAtt": [
+                              "Vpc8378EB38",
+                              "DefaultSecurityGroup",
+                            ],
+                          },
+                        ],
+                      ],
+                    },
+                  ],
+                },
+              ],
+              "Version": "2012-10-17",
+            },
+            "PolicyName": "Inline",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "EndpointSg9223A863": {
+      "Properties": {
+        "GroupDescription": "VPC interface endpoints: HTTPS from inside the VPC only",
+        "SecurityGroupEgress": [
+          {
+            "CidrIp": "255.255.255.255/32",
+            "Description": "Disallow all traffic",
+            "FromPort": 252,
+            "IpProtocol": "icmp",
+            "ToPort": 86,
+          },
+        ],
+        "SecurityGroupIngress": [
+          {
+            "CidrIp": "10.42.0.0/16",
+            "Description": "HTTPS from the VPC",
+            "FromPort": 443,
+            "IpProtocol": "tcp",
+            "ToPort": 443,
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::SecurityGroup",
+    },
+    "FlowLogs16C1943A": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "RetentionInDays": 90,
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "Vpc8378EB38": {
+      "Properties": {
+        "CidrBlock": "10.42.0.0/16",
+        "EnableDnsHostnames": true,
+        "EnableDnsSupport": true,
+        "InstanceTenancy": "default",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::EC2::VPC",
+    },
+    "VpcEc2Messages8119A8A4": {
+      "Properties": {
+        "PrivateDnsEnabled": true,
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "EndpointSg9223A863",
+              "GroupId",
+            ],
+          },
+        ],
+        "ServiceName": "com.amazonaws.us-east-1.ec2messages",
+        "SubnetIds": [
+          {
+            "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcEndpointType": "Interface",
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCEndpoint",
+    },
+    "VpcFlowLog8FF33A73": {
+      "Properties": {
+        "DeliverLogsPermissionArn": {
+          "Fn::GetAtt": [
+            "VpcFlowLogIAMRole6A475D41",
+            "Arn",
+          ],
+        },
+        "LogDestinationType": "cloud-watch-logs",
+        "LogGroupName": {
+          "Ref": "FlowLogs16C1943A",
+        },
+        "ResourceId": {
+          "Ref": "Vpc8378EB38",
+        },
+        "ResourceType": "VPC",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/FlowLog",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "TrafficType": "ALL",
+      },
+      "Type": "AWS::EC2::FlowLog",
+    },
+    "VpcFlowLogIAMRole6A475D41": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "vpc-flow-logs.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/FlowLog",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "VpcFlowLogIAMRoleDefaultPolicy406FB995": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:DescribeLogStreams",
+                "logs:PutLogEvents",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "FlowLogs16C1943A",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "VpcFlowLogIAMRoleDefaultPolicy406FB995",
+        "Roles": [
+          {
+            "Ref": "VpcFlowLogIAMRole6A475D41",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "VpcIGWD7BA715C": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::EC2::InternetGateway",
+    },
+    "VpcLogsE1759C4E": {
+      "Properties": {
+        "PrivateDnsEnabled": true,
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "EndpointSg9223A863",
+              "GroupId",
+            ],
+          },
+        ],
+        "ServiceName": "com.amazonaws.us-east-1.logs",
+        "SubnetIds": [
+          {
+            "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcEndpointType": "Interface",
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCEndpoint",
+    },
+    "VpcRestrictDefaultSecurityGroupCustomResourceC73DA2BE": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "Account": "123456789012",
+        "DefaultSecurityGroupId": {
+          "Fn::GetAtt": [
+            "Vpc8378EB38",
+            "DefaultSecurityGroup",
+          ],
+        },
+        "ServiceToken": {
+          "Fn::GetAtt": [
+            "CustomVpcRestrictDefaultSGCustomResourceProviderHandlerDC833E5E",
+            "Arn",
+          ],
+        },
+      },
+      "Type": "Custom::VpcRestrictDefaultSG",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "VpcS3A5408339": {
+      "Properties": {
+        "RouteTableIds": [
+          {
+            "Ref": "VpcprivateSubnet1RouteTable1979EACB",
+          },
+          {
+            "Ref": "VpcprivateSubnet2RouteTable4D0FFC8C",
+          },
+          {
+            "Ref": "VpcnatSubnet1RouteTableC029599A",
+          },
+          {
+            "Ref": "VpcnatSubnet2RouteTable7208C295",
+          },
+        ],
+        "ServiceName": {
+          "Fn::Join": [
+            "",
+            [
+              "com.amazonaws.",
+              {
+                "Ref": "AWS::Region",
+              },
+              ".s3",
+            ],
+          ],
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcEndpointType": "Gateway",
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCEndpoint",
+    },
+    "VpcSecretsManagerC91B0406": {
+      "Properties": {
+        "PrivateDnsEnabled": true,
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "EndpointSg9223A863",
+              "GroupId",
+            ],
+          },
+        ],
+        "ServiceName": "com.amazonaws.us-east-1.secretsmanager",
+        "SubnetIds": [
+          {
+            "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcEndpointType": "Interface",
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCEndpoint",
+    },
+    "VpcSsm0F56837D": {
+      "Properties": {
+        "PrivateDnsEnabled": true,
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "EndpointSg9223A863",
+              "GroupId",
+            ],
+          },
+        ],
+        "ServiceName": "com.amazonaws.us-east-1.ssm",
+        "SubnetIds": [
+          {
+            "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcEndpointType": "Interface",
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCEndpoint",
+    },
+    "VpcSsmMessages789A6799": {
+      "Properties": {
+        "PrivateDnsEnabled": true,
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "EndpointSg9223A863",
+              "GroupId",
+            ],
+          },
+        ],
+        "ServiceName": "com.amazonaws.us-east-1.ssmmessages",
+        "SubnetIds": [
+          {
+            "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcEndpointType": "Interface",
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCEndpoint",
+    },
+    "VpcSts9684971E": {
+      "Properties": {
+        "PrivateDnsEnabled": true,
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "EndpointSg9223A863",
+              "GroupId",
+            ],
+          },
+        ],
+        "ServiceName": "com.amazonaws.us-east-1.sts",
+        "SubnetIds": [
+          {
+            "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcEndpointType": "Interface",
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCEndpoint",
+    },
+    "VpcVPCGWBF912B6E": {
+      "Properties": {
+        "InternetGatewayId": {
+          "Ref": "VpcIGWD7BA715C",
+        },
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+    },
+    "VpcnatSubnet1DefaultRoute04BB2F37": {
+      "DependsOn": [
+        "VpcVPCGWBF912B6E",
+      ],
+      "Properties": {
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "VpcIGWD7BA715C",
+        },
+        "RouteTableId": {
+          "Ref": "VpcnatSubnet1RouteTableC029599A",
+        },
+      },
+      "Type": "AWS::EC2::Route",
+    },
+    "VpcnatSubnet1EIPB6CBC42A": {
+      "Properties": {
+        "Domain": "vpc",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/natSubnet1",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::EC2::EIP",
+    },
+    "VpcnatSubnet1NATGateway547CF64A": {
+      "DependsOn": [
+        "VpcnatSubnet1DefaultRoute04BB2F37",
+        "VpcnatSubnet1RouteTableAssociationC30491CC",
+      ],
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "VpcnatSubnet1EIPB6CBC42A",
+            "AllocationId",
+          ],
+        },
+        "SubnetId": {
+          "Ref": "VpcnatSubnet1SubnetC00CB652",
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/natSubnet1",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::EC2::NatGateway",
+    },
+    "VpcnatSubnet1RouteTableAssociationC30491CC": {
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "VpcnatSubnet1RouteTableC029599A",
+        },
+        "SubnetId": {
+          "Ref": "VpcnatSubnet1SubnetC00CB652",
+        },
+      },
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+    },
+    "VpcnatSubnet1RouteTableC029599A": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/natSubnet1",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::RouteTable",
+    },
+    "VpcnatSubnet1SubnetC00CB652": {
+      "Properties": {
+        "AvailabilityZone": "us-east-1a",
+        "CidrBlock": "10.42.0.0/28",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "aws-cdk:subnet-name",
+            "Value": "nat",
+          },
+          {
+            "Key": "aws-cdk:subnet-type",
+            "Value": "Public",
+          },
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/natSubnet1",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::Subnet",
+    },
+    "VpcnatSubnet2DefaultRoute6EBF9300": {
+      "DependsOn": [
+        "VpcVPCGWBF912B6E",
+      ],
+      "Properties": {
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "VpcIGWD7BA715C",
+        },
+        "RouteTableId": {
+          "Ref": "VpcnatSubnet2RouteTable7208C295",
+        },
+      },
+      "Type": "AWS::EC2::Route",
+    },
+    "VpcnatSubnet2RouteTable7208C295": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/natSubnet2",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::RouteTable",
+    },
+    "VpcnatSubnet2RouteTableAssociationFE49C307": {
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "VpcnatSubnet2RouteTable7208C295",
+        },
+        "SubnetId": {
+          "Ref": "VpcnatSubnet2SubnetC90DE006",
+        },
+      },
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+    },
+    "VpcnatSubnet2SubnetC90DE006": {
+      "Properties": {
+        "AvailabilityZone": "us-east-1b",
+        "CidrBlock": "10.42.0.16/28",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "aws-cdk:subnet-name",
+            "Value": "nat",
+          },
+          {
+            "Key": "aws-cdk:subnet-type",
+            "Value": "Public",
+          },
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/natSubnet2",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::Subnet",
+    },
+    "VpcprivateSubnet1DefaultRouteB506891A": {
+      "Properties": {
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "NatGatewayId": {
+          "Ref": "VpcnatSubnet1NATGateway547CF64A",
+        },
+        "RouteTableId": {
+          "Ref": "VpcprivateSubnet1RouteTable1979EACB",
+        },
+      },
+      "Type": "AWS::EC2::Route",
+    },
+    "VpcprivateSubnet1RouteTable1979EACB": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/privateSubnet1",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::RouteTable",
+    },
+    "VpcprivateSubnet1RouteTableAssociationEEBD93CE": {
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "VpcprivateSubnet1RouteTable1979EACB",
+        },
+        "SubnetId": {
+          "Ref": "VpcprivateSubnet1SubnetCEAD3716",
+        },
+      },
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+    },
+    "VpcprivateSubnet1SubnetCEAD3716": {
+      "Properties": {
+        "AvailabilityZone": "us-east-1a",
+        "CidrBlock": "10.42.4.0/22",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "aws-cdk:subnet-name",
+            "Value": "private",
+          },
+          {
+            "Key": "aws-cdk:subnet-type",
+            "Value": "Private",
+          },
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/privateSubnet1",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::Subnet",
+    },
+    "VpcprivateSubnet2DefaultRouteBAC3C1C3": {
+      "Properties": {
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "NatGatewayId": {
+          "Ref": "VpcnatSubnet1NATGateway547CF64A",
+        },
+        "RouteTableId": {
+          "Ref": "VpcprivateSubnet2RouteTable4D0FFC8C",
+        },
+      },
+      "Type": "AWS::EC2::Route",
+    },
+    "VpcprivateSubnet2RouteTable4D0FFC8C": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/privateSubnet2",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::RouteTable",
+    },
+    "VpcprivateSubnet2RouteTableAssociationB691E645": {
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "VpcprivateSubnet2RouteTable4D0FFC8C",
+        },
+        "SubnetId": {
+          "Ref": "VpcprivateSubnet2Subnet2DE7549C",
+        },
+      },
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+    },
+    "VpcprivateSubnet2Subnet2DE7549C": {
+      "Properties": {
+        "AvailabilityZone": "us-east-1b",
+        "CidrBlock": "10.42.8.0/22",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "aws-cdk:subnet-name",
+            "Value": "private",
+          },
+          {
+            "Key": "aws-cdk:subnet-type",
+            "Value": "Private",
+          },
+          {
+            "Key": "Name",
+            "Value": "sb-network/Vpc/privateSubnet2",
+          },
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::Subnet",
+    },
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                  ],
+                  {
+                    "Ref": "BootstrapVersion",
+                  },
+                ],
+              },
+            ],
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI.",
+        },
+      ],
+    },
+  },
+}
+`;
+
+exports[`stack snapshots > secrets matches its snapshot 1`] = `
+{
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>",
+    },
+  },
+  "Resources": {
+    "SecretANTHROPICAPIKEY": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "Description": "sb-agent-sandboxes secret ANTHROPIC_API_KEY. Value set out of band; see docs/aws.md.",
+        "Name": "sb/ANTHROPIC_API_KEY",
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::SecretsManager::Secret",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SecretGITHUBTOKEN": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "Description": "sb-agent-sandboxes secret GITHUB_TOKEN. Value set out of band; see docs/aws.md.",
+        "Name": "sb/GITHUB_TOKEN",
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::SecretsManager::Secret",
+      "UpdateReplacePolicy": "Retain",
+    },
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                  ],
+                  {
+                    "Ref": "BootstrapVersion",
+                  },
+                ],
+              },
+            ],
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI.",
+        },
+      ],
+    },
+  },
+}
+`;
+
+exports[`stack snapshots > storage matches its snapshot 1`] = `
+{
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>",
+    },
+  },
+  "Resources": {
+    "AccessLogs8B620ECA": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256",
+              },
+            },
+          ],
+        },
+        "BucketName": "sb-access-logs-123456789012-us-east-1",
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "ExpirationInDays": 365,
+              "Status": "Enabled",
+            },
+          ],
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerPreferred",
+            },
+          ],
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true,
+        },
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::S3::Bucket",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "AccessLogsPolicyABDC4D2D": {
+      "Properties": {
+        "Bucket": {
+          "Ref": "AccessLogs8B620ECA",
+        },
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "s3:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "AccessLogs8B620ECA",
+                    "Arn",
+                  ],
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "AccessLogs8B620ECA",
+                          "Arn",
+                        ],
+                      },
+                      "/*",
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": "s3:PutObject",
+              "Condition": {
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::GetAtt": [
+                      "Artifacts82DD59A1",
+                      "Arn",
+                    ],
+                  },
+                },
+                "StringEquals": {
+                  "aws:SourceAccount": "123456789012",
+                },
+              },
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "logging.s3.amazonaws.com",
+              },
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    {
+                      "Fn::GetAtt": [
+                        "AccessLogs8B620ECA",
+                        "Arn",
+                      ],
+                    },
+                    "/artifacts/*",
+                  ],
+                ],
+              },
+            },
+            {
+              "Action": "s3:PutObject",
+              "Condition": {
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::GetAtt": [
+                      "SnapshotsD03D071C",
+                      "Arn",
+                    ],
+                  },
+                },
+                "StringEquals": {
+                  "aws:SourceAccount": "123456789012",
+                },
+              },
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "logging.s3.amazonaws.com",
+              },
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    {
+                      "Fn::GetAtt": [
+                        "AccessLogs8B620ECA",
+                        "Arn",
+                      ],
+                    },
+                    "/snapshots/*",
+                  ],
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+      },
+      "Type": "AWS::S3::BucketPolicy",
+    },
+    "Artifacts82DD59A1": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256",
+              },
+            },
+          ],
+        },
+        "BucketName": "sb-artifacts-123456789012-us-east-1",
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 7,
+              },
+              "Status": "Enabled",
+            },
+            {
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 30,
+              },
+              "Status": "Enabled",
+            },
+          ],
+        },
+        "LoggingConfiguration": {
+          "DestinationBucketName": {
+            "Ref": "AccessLogs8B620ECA",
+          },
+          "LogFilePrefix": "artifacts/",
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced",
+            },
+          ],
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true,
+        },
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VersioningConfiguration": {
+          "Status": "Enabled",
+        },
+      },
+      "Type": "AWS::S3::Bucket",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "ArtifactsPolicy6E9058CC": {
+      "Properties": {
+        "Bucket": {
+          "Ref": "Artifacts82DD59A1",
+        },
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "s3:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "Artifacts82DD59A1",
+                    "Arn",
+                  ],
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "Artifacts82DD59A1",
+                          "Arn",
+                        ],
+                      },
+                      "/*",
+                    ],
+                  ],
+                },
+              ],
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+      },
+      "Type": "AWS::S3::BucketPolicy",
+    },
+    "ControlPlaneLogs95F30E24": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "LogGroupName": "/sb/control-plane",
+        "RetentionInDays": 365,
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "EgressAuditLogs8F87FD72": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "LogGroupName": "/sb/egress-audit",
+        "RetentionInDays": 365,
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SnapshotsD03D071C": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256",
+              },
+            },
+          ],
+        },
+        "BucketName": "sb-snapshots-123456789012-us-east-1",
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 7,
+              },
+              "Status": "Enabled",
+            },
+            {
+              "ExpirationInDays": 14,
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 1,
+              },
+              "Status": "Enabled",
+            },
+          ],
+        },
+        "LoggingConfiguration": {
+          "DestinationBucketName": {
+            "Ref": "AccessLogs8B620ECA",
+          },
+          "LogFilePrefix": "snapshots/",
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced",
+            },
+          ],
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true,
+        },
+        "Tags": [
+          {
+            "Key": "project",
+            "Value": "sb-agent-sandboxes",
+          },
+          {
+            "Key": "sb:deployment",
+            "Value": "sb",
+          },
+        ],
+        "VersioningConfiguration": {
+          "Status": "Enabled",
+        },
+      },
+      "Type": "AWS::S3::Bucket",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SnapshotsPolicyB0AE98D6": {
+      "Properties": {
+        "Bucket": {
+          "Ref": "SnapshotsD03D071C",
+        },
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "s3:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "SnapshotsD03D071C",
+                    "Arn",
+                  ],
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "SnapshotsD03D071C",
+                          "Arn",
+                        ],
+                      },
+                      "/*",
+                    ],
+                  ],
+                },
+              ],
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+      },
+      "Type": "AWS::S3::BucketPolicy",
+    },
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                  ],
+                  {
+                    "Ref": "BootstrapVersion",
+                  },
+                ],
+              },
+            ],
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI.",
+        },
+      ],
+    },
+  },
+}
+`;

@@ -14,7 +14,7 @@ describe("config", () => {
   it("applies defaults and resolves paths against the config directory", () => {
     const config = parseConfig(base, "/etc/sb");
     expect(config.stateDir).toBe("/etc/sb/state");
-    expect(config.api).toEqual({ host: "127.0.0.1", port: 7878 });
+    expect(config.api).toEqual({ host: "127.0.0.1", port: 7878, auth: { type: "token" } });
     expect(config.workdir).toBe("/workspace");
   });
 
@@ -126,5 +126,56 @@ describe("firecracker sandbox config", () => {
     ]) {
       expect(ConfigSchema.safeParse({ ...base, sandbox }).success).toBe(false);
     }
+  });
+});
+
+describe("api.auth", () => {
+  it("defaults to the local operator token", () => {
+    expect(parseConfig(base, "/etc/sb").api.auth).toEqual({ type: "token" });
+  });
+
+  it("accepts a SigV4 allowlist of roles, users and sessions, and rejects wildcards and root", () => {
+    const sigv4 = (allow: string[]) =>
+      ConfigSchema.safeParse({
+        ...base,
+        api: { auth: { type: "sigv4", region: "us-east-1", allow } },
+      });
+    expect(
+      sigv4([
+        "arn:aws:iam::123456789012:role/sb-operator",
+        "arn:aws:iam::123456789012:user/ops/dana",
+        "arn:aws:sts::123456789012:assumed-role/oncall/erin",
+      ]).success,
+    ).toBe(true);
+    expect(sigv4(["arn:aws:iam::123456789012:role/*"]).success).toBe(false);
+    expect(sigv4(["arn:aws:iam::123456789012:root"]).success).toBe(false);
+    expect(sigv4([]).success).toBe(false);
+  });
+
+  it("resolves mTLS paths and checks fingerprints", () => {
+    const mtls = {
+      type: "mtls",
+      certPath: "tls/server.pem",
+      keyPath: "tls/server.key",
+      allow: ["ab".repeat(32)],
+    };
+    const config = parseConfig({ ...base, api: { auth: mtls } }, "/etc/sb");
+    expect(config.api.auth).toMatchObject({
+      certPath: "/etc/sb/tls/server.pem",
+      keyPath: "/etc/sb/tls/server.key",
+    });
+    const bad = ConfigSchema.safeParse({ ...base, api: { auth: { ...mtls, allow: ["nope"] } } });
+    expect(bad.success).toBe(false);
+  });
+});
+
+describe("idle", () => {
+  it("defaults to pausing after 10 minutes and deleting after 7 days", () => {
+    expect(parseConfig(base, "/etc/sb").idle).toEqual({
+      enabled: true,
+      timeoutSeconds: 600,
+      deleteAfterSeconds: 604_800,
+      checkIntervalSeconds: 30,
+    });
   });
 });

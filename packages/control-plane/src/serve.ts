@@ -7,8 +7,11 @@
  * secret backend besides the LLM providers; the sandbox provider gets the
  * broker as its `EgressGateway`, never the secret backend.
  */
+
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  AwsSecretsManagerSecretBackend,
   EnvSecretBackend,
   FileSecretBackend,
   type SandboxProvider,
@@ -17,8 +20,10 @@ import {
 import { auditSinkFromConfig, EgressBroker } from "@sb-agent-sandboxes/egress-broker";
 import { DockerSandboxProvider } from "@sb-agent-sandboxes/sandbox-docker";
 import { FirecrackerSandboxProvider } from "@sb-agent-sandboxes/sandbox-firecracker";
-import { BearerTokenAuthenticator, loadOrCreateToken } from "./api/auth.js";
+import { type Authenticator, BearerTokenAuthenticator, loadOrCreateToken } from "./api/auth.js";
 import { type ApiServer, startApiServer } from "./api/server.js";
+import { type ApiTlsOptions, MtlsAuthenticator } from "./auth/mtls.js";
+import { SigV4Authenticator } from "./auth/sigv4.js";
 import type { Config, ResolvedConfig } from "./config.js";
 import { jsonLogger, type Logger } from "./log.js";
 import { buildModels } from "./providers/index.js";
@@ -26,7 +31,8 @@ import { SessionManager } from "./sessions/manager.js";
 
 export interface ControlPlane {
   readonly url: string;
-  readonly tokenPath: string;
+  /** The operator token file, with `api.auth.type: "token"`. */
+  readonly tokenPath: string | undefined;
   readonly sessions: SessionManager;
   /** `undefined` when `egress.enabled` is false (sandboxes have no network). */
   readonly egress: EgressBroker | undefined;
@@ -37,7 +43,8 @@ export function tokenPathFor(config: Config): string {
   return join(config.stateDir, "api-token");
 }
 
-function secretBackend(config: Config): SecretBackend | undefined {
+/** Builds the configured secret backend. Exported for tests. */
+export function secretBackend(config: Config): SecretBackend | undefined {
   switch (config.secrets?.type) {
     case undefined:
       return undefined;
@@ -45,6 +52,12 @@ function secretBackend(config: Config): SecretBackend | undefined {
       return new FileSecretBackend({ path: config.secrets.path });
     case "env":
       return new EnvSecretBackend({ prefix: config.secrets.prefix });
+    case "aws-secrets-manager":
+      return new AwsSecretsManagerSecretBackend({
+        prefix: config.secrets.prefix,
+        cacheTtlMs: config.secrets.cacheTtlMs,
+        ...(config.secrets.region ? { region: config.secrets.region } : {}),
+      });
   }
 }
 
@@ -108,6 +121,51 @@ export function sandboxProvider(
   }
 }
 
+interface ApiAuth {
+  authenticator: Authenticator;
+  tls?: ApiTlsOptions;
+  tokenPath?: string;
+}
+
+/** Builds the configured authenticator (and TLS material for mTLS). Exported for tests. */
+export async function apiAuth(config: ResolvedConfig, logger: Logger): Promise<ApiAuth> {
+  const auth = config.api.auth;
+  switch (auth.type) {
+    case "token": {
+      const tokenPath = tokenPathFor(config);
+      return {
+        authenticator: new BearerTokenAuthenticator(await loadOrCreateToken(tokenPath)),
+        tokenPath,
+      };
+    }
+    case "sigv4":
+      return {
+        authenticator: new SigV4Authenticator({
+          region: auth.region,
+          allow: auth.allow,
+          audience: auth.audience,
+          maxClockSkewSeconds: auth.maxClockSkewSeconds,
+          bindTo: auth.bindTo,
+          ...(auth.stsEndpoint ? { stsEndpoint: auth.stsEndpoint } : {}),
+          onReject: (reason) => logger.info("api auth rejected", { scheme: "sigv4", reason }),
+        }),
+      };
+    case "mtls":
+      return {
+        authenticator: new MtlsAuthenticator({
+          allow: auth.allow,
+          requireVerifiedChain: auth.clientCaPath !== undefined,
+        }),
+        tls: {
+          key: await readFile(auth.keyPath),
+          cert: await readFile(auth.certPath),
+          requestClientCert: true,
+          ...(auth.clientCaPath ? { clientCa: await readFile(auth.clientCaPath) } : {}),
+        },
+      };
+  }
+}
+
 export async function startControlPlane(
   config: ResolvedConfig,
   options: { logger?: Logger } = {},
@@ -115,8 +173,7 @@ export async function startControlPlane(
   const logger = options.logger ?? jsonLogger();
   const secrets = secretBackend(config);
   const models = buildModels(config.providers, secrets ? { secrets } : {});
-  const tokenPath = tokenPathFor(config);
-  const token = await loadOrCreateToken(tokenPath);
+  const { authenticator, tls, tokenPath } = await apiAuth(config, logger);
   const egress = await egressBroker(config, secrets);
   let sessions: SessionManager;
   try {
@@ -128,6 +185,15 @@ export async function startControlPlane(
       profiles: config.profiles,
       workdir: config.workdir,
       logger,
+      ...(config.idle.enabled
+        ? {
+            idle: {
+              timeoutSeconds: config.idle.timeoutSeconds,
+              deleteAfterSeconds: config.idle.deleteAfterSeconds,
+              checkIntervalMs: config.idle.checkIntervalSeconds * 1000,
+            },
+          }
+        : {}),
     });
   } catch (error) {
     await egress?.close();
@@ -138,10 +204,11 @@ export async function startControlPlane(
   try {
     server = await startApiServer({
       sessions,
-      authenticator: new BearerTokenAuthenticator(token),
+      authenticator,
       logger,
       host: config.api.host,
       port: config.api.port,
+      ...(tls ? { tls } : {}),
     });
   } catch (error) {
     await sessions.close();

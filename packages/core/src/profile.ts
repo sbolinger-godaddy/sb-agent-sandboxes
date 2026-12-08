@@ -24,8 +24,12 @@ export const SandboxProfileSchema = z.object({
   memoryMb: z.number().int().min(256).max(262_144).default(4096),
   /** Name of the `EgressPolicy` governing this sandbox's outbound traffic. */
   egressPolicy: ResourceNameSchema,
-  /** Seconds without agent or operator activity before the sandbox is paused. */
-  idleTimeoutSeconds: z.number().int().positive().default(1800),
+  /**
+   * Seconds without agent or operator activity before the sandbox is
+   * paused. Overrides the control plane's `idle.timeoutSeconds` for this
+   * profile; absent means use that.
+   */
+  idleTimeoutSeconds: z.number().int().positive().optional(),
 });
 
 export type SandboxProfile = z.infer<typeof SandboxProfileSchema>;

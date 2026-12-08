@@ -22,12 +22,15 @@ import type { SecretBackend } from "@sb-agent-sandboxes/core";
 import type { ProviderConfig } from "../config.js";
 import { createFakeProvider } from "./fake.js";
 import { secretApiKeyAuth } from "./secret-auth.js";
-import { createSigV4GatewayProvider } from "./sigv4.js";
+import { createSigV4GatewayProvider, type SigV4GatewayDeps } from "./sigv4.js";
 
+export { awsCredentials, cachedCredentials } from "./aws-credentials.js";
 export { createFakeProvider, scriptedResponse } from "./fake.js";
 export { secretApiKeyAuth } from "./secret-auth.js";
+export { createSigV4GatewayProvider, SIGV4_GATEWAY_FORMATS } from "./sigv4.js";
+export { sigv4Fetch } from "./sigv4-fetch.js";
 
-export interface ProviderDeps {
+export interface ProviderDeps extends SigV4GatewayDeps {
   /** Required for providers that name an `apiKeySecret`. */
   secrets?: SecretBackend;
 }
@@ -87,7 +90,7 @@ export function buildProvider(config: ProviderConfig, deps: ProviderDeps): Provi
       });
     }
     case "sigv4-gateway":
-      return createSigV4GatewayProvider(config);
+      return createSigV4GatewayProvider(config, deps);
   }
 }
 

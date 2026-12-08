@@ -12,6 +12,7 @@ coverage/
 config.local.*
 cdk.context.json
 cdk.out/
+infra/config/*.local.json
 
 # OS / editor
 .DS_Store

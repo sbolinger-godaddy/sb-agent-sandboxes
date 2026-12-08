@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "lib": ["ES2023"] },
+  "include": ["bin", "src", "test", "vitest.config.ts"]
+}
