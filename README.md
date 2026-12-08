@@ -84,7 +84,8 @@ pnpm lint           # biome
 pnpm typecheck
 pnpm test           # unit tests in every package
 pnpm test:docker    # builds, then runs the Docker integration and end-to-end tests
-pnpm --filter @sb-agent-sandboxes/infra synth    # cdk synth with the placeholder config (no AWS account needed)
+pnpm --filter @sb-agent-sandboxes/infra synth           # cdk synth with the placeholder config (no AWS account needed)
+pnpm --filter @sb-agent-sandboxes/infra synth:existing  # the same, deploying into an existing VPC and account baseline
 ```
 
 The Docker tests are opt-in (`SB_DOCKER_TESTS=1`, set by `pnpm test:docker`) and skip if no Docker daemon is reachable. The egress integration test runs a sandbox behind an in-process broker and fake HTTPS upstream, and checks injection, that no secret bytes are visible in the sandbox, denial and audit, no direct route, and no metadata endpoint. The end-to-end test runs `sb serve` with the fake provider, drives a session through the API, kills the control plane mid-tool-call, and checks the run resumes without duplicating the message. Both use `node:22-bookworm-slim` by default; override with `SB_DOCKER_TEST_IMAGE`.

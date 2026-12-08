@@ -19,30 +19,48 @@
  *   document re-runs it to roll out a new control plane bundle or images.
  *
  * The instance role is least privilege, every statement scoped to this
- * deployment's resources; the cdk-nag suppressions below name the few
- * places AWS requires a wildcard.
+ * deployment's resources (`policies.ts`, which also names the few places
+ * AWS requires a wildcard, for cdk-nag).
+ *
+ * In an existing environment (docs/aws.md) the host goes into an imported
+ * VPC's subnet (`network.existing`), and its role or instance profile can be
+ * one an IAM owner created out of band (`host.existingInstanceRoleArn`,
+ * `host.existingInstanceProfileName`). The security group, the instance,
+ * its state volume and the SSM documents are the same in every mode.
  */
 import { readFileSync } from "node:fs";
-import { Arn, CfnOutput, Fn, RemovalPolicy, Size, Stack, type StackProps, Tags } from "aws-cdk-lib";
+import {
+  Annotations,
+  CfnOutput,
+  Fn,
+  RemovalPolicy,
+  Size,
+  Stack,
+  type StackProps,
+  Tags,
+} from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import type { Construct } from "constructs";
 import type { InfraConfig } from "./config.js";
 import { acknowledge } from "./nag.js";
-import { partition, resourceNames } from "./names.js";
+import { resourceNames } from "./names.js";
+import {
+  HOST_MANAGED_POLICIES,
+  HOST_ROLE_SERVICE,
+  hostRoleStatements,
+  instanceArn,
+  operatorStatements,
+} from "./policies.js";
 import { ARTIFACT_KEYS, HOST_PATHS, HOST_VERSIONS } from "./versions.js";
 
 export interface HostStackProps extends StackProps {
   config: InfraConfig;
-  vpc: ec2.IVpc;
+  /** The network stack's VPC; `undefined` with `network.existing`, which the host imports. */
+  vpc: ec2.IVpc | undefined;
   endpointSecurityGroup: ec2.ISecurityGroup | undefined;
-  /** Secrets Manager name prefix the host may read (`<prefix>/*`). */
-  secretPrefix: string;
 }
-
-/** IAM policy variable (not a JS template): the caller's user id. */
-const AWS_USERID = ["$", "{aws:userid}"].join("");
 
 /** The API's port on the host's loopback; SSM port-forwarding targets it. */
 export const API_PORT = 7878;
@@ -51,16 +69,17 @@ const BOOTSTRAP = readFileSync(new URL("../assets/bootstrap.sh", import.meta.url
 
 export class HostStack extends Stack {
   readonly instance: ec2.CfnInstance;
-  readonly role: iam.Role;
+  /** The instance role: created here, imported, or `undefined` with an existing instance profile. */
+  readonly role: iam.IRole | undefined;
 
   constructor(scope: Construct, id: string, props: HostStackProps) {
     super(scope, id, props);
     const { config } = props;
     const names = resourceNames(config);
-    const az = config.network.availabilityZones[0] as string;
+    const { vpc, subnetId, az } = this.placement(config, props.vpc);
 
     const securityGroup = new ec2.SecurityGroup(this, "HostSg", {
-      vpc: props.vpc,
+      vpc,
       description:
         "Sandbox host: no inbound rules; outbound HTTPS/HTTP for AWS APIs and the egress broker",
       allowAllOutbound: false,
@@ -79,12 +98,8 @@ export class HostStack extends Stack {
       },
     ]);
 
-    this.role = new iam.Role(this, "HostRole", {
-      assumedBy: new iam.ServicePrincipal("ec2.amazonaws.com"),
-      description: "sb-agent-sandboxes sandbox host",
-      managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName("AmazonSSMManagedInstanceCore")],
-    });
-    this.grantHost(config, props.secretPrefix);
+    const { role, profileName, created } = this.identity(config);
+    this.role = role;
 
     const stateVolume = new ec2.Volume(this, "StateVolume", {
       availabilityZone: az,
@@ -142,21 +157,12 @@ export class HostStack extends Stack {
       },
     });
 
-    const profile = new iam.CfnInstanceProfile(this, "HostProfile", {
-      roles: [this.role.roleName],
-    });
-    const subnet = props.vpc.selectSubnets({
-      subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-      availabilityZones: [az],
-    }).subnets[0];
-    if (!subnet) throw new Error(`no private subnet in ${az}`);
-
     this.instance = new ec2.CfnInstance(this, "Host", {
       imageId: ec2.MachineImage.resolveSsmParameterAtLaunch(config.host.amiParameter).getImage(this)
         .imageId,
       instanceType: config.host.instanceType,
-      iamInstanceProfile: profile.ref,
-      subnetId: subnet.subnetId,
+      iamInstanceProfile: profileName,
+      subnetId,
       securityGroupIds: [securityGroup.securityGroupId],
       launchTemplate: {
         launchTemplateId: launchTemplate.ref,
@@ -178,7 +184,8 @@ export class HostStack extends Stack {
       userData: Fn.base64(userData.render()),
       tags: [{ key: "Name", value: `${config.name}-sandbox-host` }],
     });
-    this.instance.node.addDependency(this.role);
+    // The role's policy must exist before the host's first bootstrap uses it.
+    if (created) this.instance.node.addDependency(created);
 
     new ec2.CfnVolumeAttachment(this, "StateVolumeAttachment", {
       instanceId: this.instance.ref,
@@ -208,99 +215,88 @@ export class HostStack extends Stack {
   }
 
   /**
-   * Least-privilege grants for the instance role, with literal ARNs (see
-   * `names.ts`) and no action wildcards. Each resource wildcard is
-   * acknowledged below with the reason AWS needs it.
+   * The VPC and subnet the host goes in: the network stack's private subnet
+   * in the first configured AZ, or the first of `network.existing`'s
+   * subnets, imported by id with no context lookup (synth stays
+   * deterministic and needs no AWS credentials).
    */
-  private grantHost(config: InfraConfig, secretPrefix: string): void {
-    const names = resourceNames(config);
-    const p = partition(config.region);
-    const bucket = (name: string) => `arn:${p}:s3:::${name}`;
-    const logGroup = (name: string) =>
-      `arn:${p}:logs:${config.region}:${config.account}:log-group:${name}`;
-    const secrets = `arn:${p}:secretsmanager:${config.region}:${config.account}:secret:${secretPrefix}/*`;
-    const wildcards: { resource: string; reason: string }[] = [];
-    const allow = (actions: string[], resources: string[]) =>
-      this.role.addToPolicy(new iam.PolicyStatement({ actions, resources }));
-
-    // Guest images, the control plane bundle and the host config: read only.
-    allow(["s3:ListBucket"], [bucket(names.artifactBucket)]);
-    allow(["s3:GetObject"], [`${bucket(names.artifactBucket)}/*`]);
-    wildcards.push({
-      resource: `${bucket(names.artifactBucket)}/*`,
-      reason:
-        "Objects of this deployment's own artifact bucket; object keys are not known in advance.",
-    });
-    // Snapshot offload (bucket only in the MVP; see storage-stack.ts).
-    allow(["s3:ListBucket"], [bucket(names.snapshotBucket)]);
-    allow(
-      ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
-      [`${bucket(names.snapshotBucket)}/*`],
-    );
-    wildcards.push({
-      resource: `${bucket(names.snapshotBucket)}/*`,
-      reason: "Objects of this deployment's own snapshot bucket, one key per sandbox snapshot.",
-    });
-    // The CloudWatch agent ships the two log files to their own groups.
-    for (const group of [names.controlPlaneLogGroup, names.auditLogGroup]) {
-      // Both spellings of the group ARN: AWS is moving this action to the
-      // plain ARN (without ':*').
-      allow(["logs:DescribeLogStreams"], [logGroup(group), `${logGroup(group)}:*`]);
-      allow(["logs:CreateLogStream", "logs:PutLogEvents"], [`${logGroup(group)}:log-stream:*`]);
-      wildcards.push(
-        {
-          resource: `${logGroup(group)}:*`,
-          reason:
-            "DescribeLogStreams is authorized on the log group ARN, which IAM spells with a trailing ':*'.",
-        },
-        {
-          resource: `${logGroup(group)}:log-stream:*`,
-          reason:
-            "Streams of this deployment's own log group, one per instance id (unknown until launch).",
-        },
-      );
-    }
-    // Secrets under this deployment's prefix, read only. Secrets Manager
-    // appends a random suffix to every secret ARN, so a name prefix needs '*'.
-    allow(["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"], [secrets]);
-    wildcards.push({
-      resource: secrets,
-      reason:
-        "Secrets under this deployment's prefix only; Secrets Manager ARNs end in a random suffix, so the prefix needs '*'.",
-    });
-    // ListSecrets has no resource-level permissions; AWS requires "*". It
-    // returns names and metadata, never values.
-    allow(["secretsmanager:ListSecrets"], ["*"]);
-    wildcards.push({
-      resource: "*",
-      reason:
-        "secretsmanager:ListSecrets supports no resource constraint (AWS requires '*'); it returns names, never values.",
-    });
-    const llm = config.llm;
-    if (llm.assumeRoleArns.length > 0) allow(["sts:AssumeRole"], llm.assumeRoleArns);
-    if (llm.executeApiArns.length > 0) allow(["execute-api:Invoke"], llm.executeApiArns);
-    if (llm.bedrockArns.length > 0) {
-      allow(["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], llm.bedrockArns);
-    }
-    for (const arn of [...llm.executeApiArns, ...llm.bedrockArns].filter((a) => a.includes("*"))) {
-      wildcards.push({
-        resource: arn,
-        reason:
-          "An LLM gateway ARN the operator listed in config (llm.*Arns); its wildcard is the operator's choice.",
+  private placement(
+    config: InfraConfig,
+    created: ec2.IVpc | undefined,
+  ): { vpc: ec2.IVpc; subnetId: string; az: string } {
+    const { existing } = config.network;
+    if (existing) {
+      const [first] = existing.privateSubnets;
+      if (!first) throw new Error("network.existing.privateSubnets is empty");
+      const vpc = ec2.Vpc.fromVpcAttributes(this, "Vpc", {
+        vpcId: existing.vpcId,
+        availabilityZones: existing.privateSubnets.map((s) => s.availabilityZone),
+        privateSubnetIds: existing.privateSubnets.map((s) => s.subnetId),
       });
+      // Nothing here routes or reads a route table; the subnet id is all the host needs.
+      Annotations.of(vpc).acknowledgeWarning(
+        "@aws-cdk/aws-ec2:noSubnetRouteTableId",
+        "The host only needs the subnet id; no route table is read or changed.",
+      );
+      return { vpc, subnetId: first.subnetId, az: first.availabilityZone };
     }
+    if (!created) throw new Error("the host needs the network stack's VPC or network.existing");
+    const az = config.network.availabilityZones[0] as string;
+    const subnet = created.selectSubnets({
+      subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+      availabilityZones: [az],
+    }).subnets[0];
+    if (!subnet) throw new Error(`no private subnet in ${az}`);
+    return { vpc: created, subnetId: subnet.subnetId, az };
+  }
 
-    acknowledge(this.role, [
-      {
-        id: "AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/AmazonSSMManagedInstanceCore]",
-        reason:
-          "AmazonSSMManagedInstanceCore is AWS's minimal policy for the SSM agent (Session Manager instead of SSH, and the update-host document).",
-      },
-      ...wildcards.map(({ resource, reason }) => ({
-        id: `AwsSolutions-IAM5[Resource::${resource}]`,
-        reason,
-      })),
-    ]);
+  /**
+   * The instance profile the host runs with, in one of three modes:
+   * - default: a role with `hostRoleStatements` and an instance profile;
+   * - `host.existingInstanceRoleArn`: that role, imported immutable (this
+   *   stack adds no policy to it), and an instance profile for it;
+   * - `host.existingInstanceProfileName`: that profile as is; no IAM
+   *   resource at all.
+   * Out-of-band roles get their documents from `pnpm emit-policies`.
+   */
+  private identity(config: InfraConfig): {
+    role: iam.IRole | undefined;
+    profileName: string;
+    created: iam.Role | undefined;
+  } {
+    const { existingInstanceRoleArn, existingInstanceProfileName } = config.host;
+    if (existingInstanceProfileName) {
+      return { role: undefined, profileName: existingInstanceProfileName, created: undefined };
+    }
+    let role: iam.IRole;
+    let created: iam.Role | undefined;
+    if (existingInstanceRoleArn) {
+      role = iam.Role.fromRoleArn(this, "HostRole", existingInstanceRoleArn, { mutable: false });
+    } else {
+      created = new iam.Role(this, "HostRole", {
+        assumedBy: new iam.ServicePrincipal(HOST_ROLE_SERVICE),
+        description: "sb-agent-sandboxes sandbox host",
+        managedPolicies: HOST_MANAGED_POLICIES.map((name) =>
+          iam.ManagedPolicy.fromAwsManagedPolicyName(name),
+        ),
+      });
+      const { statements, wildcards } = hostRoleStatements(config);
+      for (const statement of statements) created.addToPolicy(statement);
+      acknowledge(created, [
+        {
+          id: "AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/AmazonSSMManagedInstanceCore]",
+          reason:
+            "AmazonSSMManagedInstanceCore is AWS's minimal policy for the SSM agent (Session Manager instead of SSH, and the update-host document).",
+        },
+        ...wildcards.map(({ resource, reason }) => ({
+          id: `AwsSolutions-IAM5[Resource::${resource}]`,
+          reason,
+        })),
+      ]);
+      role = created;
+    }
+    const profile = new iam.CfnInstanceProfile(this, "HostProfile", { roles: [role.roleName] });
+    return { role, profileName: profile.ref, created };
   }
 
   /** `<name>-update-host` (re-run the bootstrap) and `<name>-api-port-forward` (the client path). */
@@ -376,18 +372,23 @@ export class HostStack extends Stack {
   }
 
   /**
-   * A managed policy for the operator principals: start an SSM session on
-   * this host with the port-forward document only, and end their own
-   * sessions. Attached to roles/users of this account listed in config.
+   * A managed policy for the operator principals (`operatorStatements`),
+   * attached to the roles/users of this account listed in config. With
+   * `access.createOperatorPolicy: false` the stack outputs the document
+   * instead, for an IAM owner to create and attach.
    */
   private operatorPolicy(config: InfraConfig): void {
-    const names = resourceNames(config);
-    const documentArn = (name: string) =>
-      Arn.format({ service: "ssm", resource: "document", resourceName: name }, this);
-    const instanceArn = Arn.format(
-      { service: "ec2", resource: "instance", resourceName: this.instance.ref },
-      this,
-    );
+    const document = new iam.PolicyDocument({
+      statements: operatorStatements(config, instanceArn(config, this.instance.ref)),
+    });
+    if (!config.access.createOperatorPolicy) {
+      new CfnOutput(this, "OperatorPolicyDocument", {
+        description:
+          "Create this policy out of band and attach it to access.operatorPrincipals (docs/aws.md).",
+        value: Stack.of(this).toJsonString(document),
+      });
+      return;
+    }
     const principals = config.access.operatorPrincipals;
     const nameOf = (arn: string) => arn.split("/").pop() as string;
     // Attached through the policy's own Roles/Users, which works for
@@ -401,30 +402,7 @@ export class HostStack extends Stack {
         .filter((arn) => arn.includes(":user/"))
         .map((arn) => iam.User.fromUserArn(this, `Operator${nameOf(arn)}`, arn)),
       description: "sb-agent-sandboxes operators: port-forward to the control plane API over SSM",
-      statements: [
-        // SessionDocumentAccessCheck: without it, permission to start a
-        // session on the instance implicitly grants the default
-        // SSM-SessionManagerRunShell document, i.e. a root shell on the host.
-        // With it, only documents listed here can be used.
-        new iam.PolicyStatement({
-          actions: ["ssm:StartSession"],
-          resources: [instanceArn, documentArn(names.portForwardDocument)],
-          conditions: { BoolIfExists: { "ssm:SessionDocumentAccessCheck": "true" } },
-        }),
-        new iam.PolicyStatement({
-          actions: ["ssm:SendCommand"],
-          resources: [instanceArn, documentArn(names.updateHostDocument)],
-        }),
-        // AWS's documented end-user pattern: only sessions the caller started
-        // (the session-id tag is the caller's aws:userid, for users and role sessions).
-        new iam.PolicyStatement({
-          actions: ["ssm:TerminateSession", "ssm:ResumeSession", "ssmmessages:OpenDataChannel"],
-          resources: [Arn.format({ service: "ssm", resource: "session", resourceName: "*" }, this)],
-          conditions: {
-            StringEquals: { "ssm:resourceTag/aws:ssmmessages:session-id": AWS_USERID },
-          },
-        }),
-      ],
+      document,
     });
     acknowledge(policy, [
       {

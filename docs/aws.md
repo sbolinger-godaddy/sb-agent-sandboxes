@@ -7,7 +7,9 @@
 - `infra/config/<name>.local.json`, the infra config (gitignored by `infra/config/*.local.json`). It holds your account and region, your availability zones, the IAM principals that operate the system, secret names, sizes and retention.
 - the control plane's `sb.config.json` for the host. It holds profiles, egress policies, the SigV4 allowlist and LLM providers. You upload it to the artifact bucket.
 
-Secret *values* live only in Secrets Manager. `cdk synth` with `infra/config/example.json`, which holds nothing but placeholders, is what CI runs. A real deploy (`-c deploy=true`) refuses any placeholder value left in the config.
+Secret *values* live only in Secrets Manager. `cdk synth` with `infra/config/example.json` and `infra/config/example.existing.json`, which hold nothing but placeholders, is what CI runs. A real deploy (`-c deploy=true`) refuses any placeholder value left in the config.
+
+Two modes share the same code. **Greenfield** (the default, `example.json`) creates everything below: VPC, NAT, endpoints, buckets, roles. **Existing environment** (`example.existing.json`) is for a locked-down account where the deployer may not create a VPC, buckets or IAM roles; see [Deploying into an existing VPC and account baseline](#deploying-into-an-existing-vpc-and-account-baseline).
 
 ## What gets deployed
 
@@ -59,7 +61,7 @@ Endpoints are placed in the host's AZ only, since each costs about $7/month per 
 
 ### The instance role
 
-Least privilege. Every resource is written as a literal ARN built from config (`infra/src/names.ts`), and no action has a wildcard. The tests enforce both.
+Least privilege. Every resource is written as a literal ARN built from config (`infra/src/names.ts`), and no action has a wildcard. The tests enforce both. The statements are pure functions in `infra/src/policies.ts`, which `emit-policies` also uses to print them for an IAM owner (see [below](#out-of-band-what-the-iam-owner-creates)).
 
 | Grant | Resource |
 |---|---|
@@ -81,7 +83,7 @@ The intended next step splits out PLAN.md's **host agent**: a small privileged d
 
 ## Deploy
 
-You need Node 22, pnpm, Docker (for the images), the AWS CLI v2 with the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), and credentials for an admin-capable principal in the target account.
+You need Node 22, pnpm, Docker (for the images), the AWS CLI v2 with the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), and credentials for an admin-capable principal in the target account. Without an admin-capable principal, see [the existing-environment mode](#deploying-into-an-existing-vpc-and-account-baseline) first; steps 3 to 7 are the same in both modes.
 
 ### 1. Configure
 
@@ -180,6 +182,84 @@ The port-forward document has a fixed target port, so it cannot reach anything o
 
 **Shell access is not granted.** The operator policy allows `StartSession` only with the port-forward document, under the condition `ssm:SessionDocumentAccessCheck`. Without that condition, permission to start a session on the instance implicitly grants AWS's default shell document, which here is a root shell on the host with access to every conversation and the instance role. Give shell access (`ssm:StartSession` on `document/SSM-SessionManagerRunShell` and the instance) only to principals who should be host administrators.
 
+## Deploying into an existing VPC and account baseline
+
+Many corporate accounts come with a managed baseline: a VPC with private subnets and a NAT already exists, and the deployer's role may **not** create a VPC, NAT gateway, VPC endpoints, S3 buckets or IAM roles, nor pass arbitrary roles (`iam:PassRole`). An IAM owner creates those out of band. The existing-environment mode deploys into such an account. It imports each of those resources by id or name instead of creating it. The greenfield mode is unchanged.
+
+Start from `infra/config/example.existing.json`. Each switch is independent, so use only the ones your account needs:
+
+| Config | Effect | Stack left out |
+|---|---|---|
+| `network.existing: { vpcId, privateSubnets: [{ subnetId, availabilityZone }, …] }` | The host goes in the **first** subnet. No VPC, NAT, endpoints or flow logs are created. `cidr`, `availabilityZones`, `interfaceEndpoints` and `flowLogRetentionDays` are refused next to it. | `<name>-network` |
+| `storage.existing: { artifactBucketName, snapshotBucketName }` | The two buckets are used by name. No bucket is created, so there is no access-log bucket either. `imageNoncurrentDays` and `snapshotExpirationDays` are refused, because the bucket owner sets lifecycle rules. | `<name>-storage`, if `logs.existing` is set too |
+| `logs.existing: { controlPlaneLogGroupName, egressAuditLogGroupName }` | The two log groups are used by name. `retentionDays` is refused. | (see above) |
+| `host.existingInstanceRoleArn` | That role is imported immutable: the stack adds no policy to it. Only an instance profile for it is created. | |
+| `host.existingInstanceProfileName` | That instance profile is used as is. The host stack then creates **no IAM resource**. Set this or `existingInstanceRoleArn`, not both. | |
+| `access.createOperatorPolicy: false` | The operator policy is not created or attached. The host stack outputs it as `OperatorPolicyDocument` for the IAM owner. | |
+| `secrets.create: false` | No secrets are created; `<prefix>/<NAME>` must exist already. `secrets.names` must then be empty. The host can read `<prefix>/*` either way. | `<name>-secrets` |
+| `cdk.synthesizer: "legacy"` | `cdk deploy` uses your own credentials and needs **no `cdk bootstrap`**: no bootstrap roles, no staging bucket. It is refused without `network.existing`, because the network stack has a file asset (a Lambda for the default security group). `"cli-credentials"` also uses your credentials, but needs the bootstrap's staging bucket. | |
+
+**Why each subnet names its AZ.** Synth makes no AWS lookup, so it stays deterministic and CI needs no credentials. The state volume, though, must be created in the host's AZ. So every subnet entry carries its zone: `aws ec2 describe-subnets --subnet-ids … --query 'Subnets[].[SubnetId,AvailabilityZone]'`. The config refuses a zone outside `region`.
+
+**What stays the same.** The host stack still creates its own security group (no inbound rule, outbound 80/443 only), the instance with IMDSv2 and hop limit 1, the encrypted gp3 state volume that the bootstrap formats XFS with reflinks, both SSM documents and the association. The instance role's permissions are the same statements, scoped to whatever bucket and log group names the config gives.
+
+**What the VPC must provide.** Private subnets with a route to a NAT gateway (or other internet egress), and DNS resolution. The bootstrap needs no VPC endpoint: it calls S3, SSM, CloudWatch Logs and Secrets Manager on their regional public endpoints, which go through the NAT when no endpoint exists. It also downloads Node.js and Firecracker. Two cases need attention:
+
+- If the VPC has **interface endpoints** with private DNS (SSM, Secrets Manager, Logs, STS), their security group must admit HTTPS from the host's subnet. The host's security group already allows outbound 443.
+- If the VPC's **S3 gateway endpoint has an endpoint policy**, it must allow the two buckets, and the Amazon Linux repository buckets that `dnf` uses (`al2023-repos-<region>-*`).
+
+### Out of band: what the IAM owner creates
+
+`emit-policies` prints every IAM document the IAM owner needs. It uses the same functions as the host stack (`infra/src/policies.ts`), so the two cannot drift. A test checks its output against the synthesized greenfield template.
+
+```sh
+pnpm --filter infra emit-policies -c config=config/prod.local.json --out ../policies
+# instance-role.trust-policy.json         trust: ec2.amazonaws.com
+# instance-role.policy.json               the instance role's inline policy
+# instance-role.managed-policy-arns.json  AmazonSSMManagedInstanceCore
+# operator.policy.json                    the operator policy (needs --instance-id, see below)
+# operator.attach-to.json                 access.operatorPrincipals
+```
+
+Without `--out` it prints everything as one JSON object on stdout. Fill in the bucket and log group names before you run it, because the role's policy is scoped to them. In order:
+
+1. **Buckets** (for `storage.existing`): two buckets, the artifact bucket and the snapshot bucket, which must be different. Give them the same settings the greenfield stack uses: SSE-S3, all public access blocked, a TLS-only bucket policy, versioning, object ownership enforced, and lifecycle rules. Artifacts: noncurrent versions expire after 30 days. Snapshots: objects expire after 14 days, noncurrent versions after 1 day. Both: incomplete multipart uploads are aborted after 7 days.
+2. **Log groups** (for `logs.existing`): two groups, with the retention you want.
+3. **Secrets** (for `secrets.create: false`): `aws secretsmanager create-secret --name <prefix>/GITHUB_TOKEN` for each name the host config references.
+4. **Instance role** (for `host.existingInstanceRoleArn`):
+
+   ```sh
+   aws iam create-role --role-name <role> --assume-role-policy-document file://policies/instance-role.trust-policy.json
+   aws iam put-role-policy --role-name <role> --policy-name sb-host --policy-document file://policies/instance-role.policy.json
+   aws iam attach-role-policy --role-name <role> --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+   ```
+
+   For `host.existingInstanceProfileName`, also create the profile: `aws iam create-instance-profile --instance-profile-name <profile>`, then `aws iam add-role-to-instance-profile --instance-profile-name <profile> --role-name <role>`.
+5. **`iam:PassRole` on exactly this role**, for the deployer. EC2 requires it to launch an instance with any instance profile, whether or not the stack made the profile, and `AddRoleToInstanceProfile` requires it too. Scope it to the role's ARN. An account that refuses even that cannot launch an instance with a role at all.
+6. **The operator policy**, after the host stack is deployed. The policy names the instance, so it can only be written once the instance exists. Take the `HostInstanceId` output, run `emit-policies … --instance-id <id>`, create `operator.policy.json` as a managed policy and attach it to each principal in `operator.attach-to.json`. The `OperatorPolicyDocument` stack output is the same document, with the id already filled in. Do this again whenever the instance is replaced. It does **not** grant shell access; see [step 7](#7-start-a-session-through-the-ssm-port-forward).
+
+If the IAM owner later changes the config (bucket names, `llm.*` ARNs, the secret prefix), run `emit-policies` again and update the role's inline policy.
+
+### What the deployer's role needs
+
+Roughly, scoped to the `<name>-*` stacks and resources where your account's policy language allows:
+
+- **CloudFormation:** `cloudformation:*` on the `<name>-*` stacks (create, update and delete stacks, change sets, describe, get the template).
+- **EC2:** `RunInstances`, `TerminateInstances`, `StopInstances` and `StartInstances`, `ModifyInstanceAttribute` (termination protection), `CreateLaunchTemplate`, `CreateLaunchTemplateVersion`, `DeleteLaunchTemplate`, `CreateVolume`, `AttachVolume`, `DetachVolume`, `CreateSecurityGroup`, `DeleteSecurityGroup`, `AuthorizeSecurityGroupEgress`, `RevokeSecurityGroupEgress`, `CreateTags`, `Describe*`.
+- **SSM:** `GetParameters` (the public AMI parameter); `CreateDocument`, `UpdateDocument`, `UpdateDocumentDefaultVersion`, `DeleteDocument`, `DescribeDocument`, `AddTagsToResource`; `CreateAssociation`, `UpdateAssociation`, `DeleteAssociation`, `DescribeAssociation`; `SendCommand` (step 6).
+- **IAM:** `iam:PassRole` on the host role only (step 5 above). With `existingInstanceRoleArn` also `CreateInstanceProfile`, `DeleteInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile` and `GetInstanceProfile`. With `existingInstanceProfileName`, nothing more.
+- **Logs:** `CreateLogGroup`, `PutRetentionPolicy`, `DeleteLogGroup` and `TagResource`, unless you set `logs.existing`.
+- **Secrets Manager:** `CreateSecret`, `TagResource`, `DescribeSecret` and `DeleteSecret`, only if `secrets.create` is true. `PutSecretValue` on `<prefix>/*`, if you fill the values yourself (step 3).
+- **S3:** `PutObject` on the artifact bucket (step 4).
+
+With `cdk.synthesizer: "legacy"` the CLI sends each template inline (under CloudFormation's 51,200-byte limit; the host template is about 19 KB), so no bootstrap stack, staging bucket or `cdk-*` role is involved. Deploy as in step 2, minus `cdk bootstrap`:
+
+```sh
+pnpm cdk deploy --all -c config=config/prod.local.json -c deploy=true
+```
+
+**Not built:** an `sb host status|start|stop` command around `aws ec2 describe-instances` / `start-instances` / `stop-instances` (see [Cost](#cost)).
+
 ## The access path, and the upgrade
 
 **MVP: SSM port forwarding.** It needs no extra infrastructure, nothing listens on the network, and every connection needs an AWS principal that IAM lets start a session on this instance. That matches PLAN.md's "whitelisted AWS principal". The cost is that each client needs AWS credentials and the Session Manager plugin, and each session is a long-lived local process.
@@ -209,6 +289,23 @@ us-east-1 on-demand list prices, December 2026, 730 hours a month. Check current
 
 The host dominates. **Stopping the instance stops its charge** (EBS, NAT and endpoints keep billing). `aws ec2 stop-instances --instance-ids "$instance"`, then `start-instances` later: the state volume, paused sandboxes and conversations survive a stop. Running sandboxes do not. They show up as stopped, and the next message recreates them with the "working copy was recreated" note. A 1-year Savings Plan takes about 28% off the host. Spot is not a good fit, because an interruption kills every running VM.
 
+### Small dev host
+
+A nested-virtualization host for one person, sized for 3 sandboxes of 2 vCPU / 4 GiB (6 vCPU and 12 GiB). A `c8i.2xlarge` (8 vCPU, 16 GiB) fits them with little headroom for the control plane; a `c8i.4xlarge` (16 vCPU, 32 GiB) has room to spare. `example.existing.json` uses the smaller one. us-west-2 on-demand prices, December 2026, 100 GB gp3 state volume at baseline (3,000 IOPS, 125 MB/s), no interface endpoints:
+
+| Item | `c8i.2xlarge` 24/7 | `c8i.4xlarge` 24/7 | `c8i.2xlarge` working hours | `c8i.4xlarge` working hours |
+|---|---|---|---|---|
+| Host ($0.375/h; $0.750/h) | $274 | $548 | $83 | $165 |
+| State volume, 100 GB gp3 | $8 | $8 | $8 | $8 |
+| Root volume, 50 GB gp3 | $4 | $4 | $4 | $4 |
+| NAT gateway, own | $33 + traffic | $33 + traffic | $33 + traffic | $33 + traffic |
+| S3, Logs, Secrets Manager | a few dollars | a few dollars | a few dollars | a few dollars |
+| **Total** | **about $325** | **about $600** | **about $130** | **about $215** |
+
+Working hours are 10 hours a day, 22 days a month (220 hours), with the instance stopped otherwise. EBS and the NAT gateway bill whether the instance runs or not. Deploying into an existing VPC whose NAT someone else pays for removes the $33 line.
+
+**Stop and start is the cost lever.** `aws ec2 stop-instances --instance-ids "$instance"` in the evening and `start-instances` in the morning, by hand or on a schedule (EventBridge Scheduler, or an SSM Automation). Paused sandboxes, the state volume and conversations survive; running VMs do not (see above).
+
 ## Teardown
 
 ```sh
@@ -217,7 +314,7 @@ aws ec2 modify-instance-attribute --instance-id "$instance" --no-disable-api-ter
 pnpm cdk destroy --all -c config=config/prod.local.json
 ```
 
-Kept on purpose (`RemovalPolicy.RETAIN`), so a teardown never destroys data or credentials by accident: the state volume, the buckets, the log groups and the secrets. Delete them yourself when you are sure:
+Kept on purpose (`RemovalPolicy.RETAIN`), so a teardown never destroys data or credentials by accident: the state volume, the buckets, the log groups and the secrets. In an existing environment, imported resources (VPC, buckets, log groups, role, secrets) are never touched by a teardown; their owner deletes them. Delete the rest yourself when you are sure:
 
 ```sh
 aws ec2 delete-volume --volume-id <state volume id>
@@ -228,13 +325,15 @@ aws secretsmanager delete-secret --secret-id sb/GITHUB_TOKEN --recovery-window-i
 
 ## How CI checks this without an AWS account
 
-No job has AWS credentials. The `infra` job runs `cdk synth` with `config/example.json`, checks that `-c deploy=true` refuses those placeholders, and checks that no 12-digit number other than the documentation account appears in a template. `pnpm test` (in `check` and in `infra`) covers:
+No job has AWS credentials. The `infra` job runs once per example config (`config/example.json` and `config/example.existing.json`). Each run does `cdk synth`, checks that `-c deploy=true` refuses those placeholders, checks that no 12-digit number other than the documentation account appears in a template, and runs `emit-policies`. `pnpm test` (in `check` and in `infra`) covers:
 
-- a snapshot of each stack's template;
-- cdk-nag's AwsSolutions pack with no unacknowledged finding;
-- a leak scan of every template (account ids, ARNs with a real account, the custom gitleaks rules, credential shapes, no secret value);
+- a snapshot of each stack's template, in both modes;
+- cdk-nag's AwsSolutions pack with no unacknowledged finding, in both modes;
+- a leak scan of every template and of the emitted policies (account ids, ARNs with a real account, real VPC, subnet and instance ids, the custom gitleaks rules, credential shapes, no secret value);
+- the existing-environment mode creating no VPC, subnet, NAT, endpoint, flow log, bucket, IAM role or policy, or Lambda;
+- `emit-policies` printing exactly the trust, permissions and operator policies the greenfield template holds;
 - the host's security properties (IMDSv2 and hop limit, no inbound path, XFS and the systemd service in user data);
 - the instance role (no action wildcards, no `iam:`, `*` only for `ListSecrets`, secrets only under the prefix);
-- config validation.
+- config validation, including contradictory combinations (for example `network.existing` with `cidr`, or the same bucket for artifacts and snapshots) and placeholder ids.
 
 gitleaks scans every commit. The AWS SDK paths in the control plane (Secrets Manager, STS, SigV4 signing, Bedrock) are unit-tested with `aws-sdk-client-mock` and local fake endpoints that verify signatures.

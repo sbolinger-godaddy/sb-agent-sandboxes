@@ -12,6 +12,9 @@
  * by design, so one NAT gateway stays; endpoints cannot replace it.
  *
  * Flow logs record all traffic to a CloudWatch log group.
+ *
+ * Not instantiated with `network.existing`: the host then goes into a VPC
+ * someone else manages (docs/aws.md, "Deploying into an existing VPC").
  */
 import { RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
@@ -34,6 +37,7 @@ export class NetworkStack extends Stack {
   constructor(scope: Construct, id: string, props: NetworkStackProps) {
     super(scope, id, props);
     const { network } = props.config;
+    if (network.existing) throw new Error("network.existing is set: there is no network stack");
     this.zones = network.availabilityZones;
 
     this.vpc = new ec2.Vpc(this, "Vpc", {
