@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { synth } from "./synth.js";
+import { existingConfig, synth, synthAny } from "./synth.js";
 
 /**
  * Asset object keys are content hashes of CDK's own bundled handlers: they
@@ -17,6 +17,19 @@ function normalize(template: unknown): unknown {
  */
 describe("stack snapshots", () => {
   const { templates } = synth();
+  for (const [name, template] of Object.entries(templates)) {
+    it(`${name} matches its snapshot`, () => {
+      expect(normalize(template.toJSON())).toMatchSnapshot();
+    });
+  }
+});
+
+/**
+ * `config/example.existing.json`: an existing VPC, buckets, log groups,
+ * instance role and secrets, so only the host stack is synthesized.
+ */
+describe("stack snapshots, existing environment", () => {
+  const { templates } = synthAny(existingConfig());
   for (const [name, template] of Object.entries(templates)) {
     it(`${name} matches its snapshot`, () => {
       expect(normalize(template.toJSON())).toMatchSnapshot();

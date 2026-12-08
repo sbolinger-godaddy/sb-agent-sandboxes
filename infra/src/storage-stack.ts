@@ -15,6 +15,11 @@
  *
  * Every bucket: SSE (S3-managed keys), public access blocked, TLS only,
  * server access logs to a dedicated log bucket, retained on stack deletion.
+ *
+ * With `storage.existing` the stack creates no bucket: the two named ones
+ * are imported (`artifacts`, `snapshots`), and whoever owns them owns their
+ * encryption, versioning and lifecycle. With `logs.existing` it creates no
+ * log group. The host stack only ever uses the names (`names.ts`).
  */
 import { Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
 import * as logs from "aws-cdk-lib/aws-logs";
@@ -30,15 +35,50 @@ export interface StorageStackProps extends StackProps {
 }
 
 export class StorageStack extends Stack {
-  readonly artifacts: s3.Bucket;
-  readonly snapshots: s3.Bucket;
-  readonly controlPlaneLogs: logs.LogGroup;
-  readonly auditLogs: logs.LogGroup;
+  readonly artifacts: s3.IBucket;
+  readonly snapshots: s3.IBucket;
+  readonly controlPlaneLogs: logs.ILogGroup;
+  readonly auditLogs: logs.ILogGroup;
 
   constructor(scope: Construct, id: string, props: StorageStackProps) {
     super(scope, id, props);
     const { config } = props;
     const names = resourceNames(config);
+
+    if (config.storage.existing) {
+      this.artifacts = s3.Bucket.fromBucketName(this, "Artifacts", names.artifactBucket);
+      this.snapshots = s3.Bucket.fromBucketName(this, "Snapshots", names.snapshotBucket);
+    } else {
+      [this.artifacts, this.snapshots] = this.buckets(config);
+    }
+
+    if (config.logs.existing) {
+      this.controlPlaneLogs = logs.LogGroup.fromLogGroupName(
+        this,
+        "ControlPlaneLogs",
+        names.controlPlaneLogGroup,
+      );
+      this.auditLogs = logs.LogGroup.fromLogGroupName(this, "EgressAuditLogs", names.auditLogGroup);
+    } else {
+      const { retentionDays } = config.logs;
+      this.controlPlaneLogs = new logs.LogGroup(this, "ControlPlaneLogs", {
+        logGroupName: names.controlPlaneLogGroup,
+        retention: retention(retentionDays),
+        removalPolicy: RemovalPolicy.RETAIN,
+      });
+      this.auditLogs = new logs.LogGroup(this, "EgressAuditLogs", {
+        logGroupName: names.auditLogGroup,
+        retention: retention(retentionDays),
+        removalPolicy: RemovalPolicy.RETAIN,
+      });
+    }
+  }
+
+  /** The artifact and snapshot buckets, and the access-log bucket both log to. */
+  private buckets(config: InfraConfig): [s3.Bucket, s3.Bucket] {
+    const names = resourceNames(config);
+    const { storage } = config;
+    if (storage.existing) throw new Error("storage.existing is set: no buckets to create");
 
     const accessLogs = new s3.Bucket(this, "AccessLogs", {
       bucketName: names.accessLogBucket,
@@ -70,25 +110,16 @@ export class StorageStack extends Stack {
         removalPolicy: RemovalPolicy.RETAIN,
       });
 
-    this.artifacts = bucket("Artifacts", names.artifactBucket, [
-      { noncurrentVersionExpiration: Duration.days(config.storage.imageNoncurrentDays) },
-    ]);
-    this.snapshots = bucket("Snapshots", names.snapshotBucket, [
-      {
-        expiration: Duration.days(config.storage.snapshotExpirationDays),
-        noncurrentVersionExpiration: Duration.days(1),
-      },
-    ]);
-
-    this.controlPlaneLogs = new logs.LogGroup(this, "ControlPlaneLogs", {
-      logGroupName: names.controlPlaneLogGroup,
-      retention: retention(config.logs.retentionDays),
-      removalPolicy: RemovalPolicy.RETAIN,
-    });
-    this.auditLogs = new logs.LogGroup(this, "EgressAuditLogs", {
-      logGroupName: names.auditLogGroup,
-      retention: retention(config.logs.retentionDays),
-      removalPolicy: RemovalPolicy.RETAIN,
-    });
+    return [
+      bucket("Artifacts", names.artifactBucket, [
+        { noncurrentVersionExpiration: Duration.days(storage.imageNoncurrentDays) },
+      ]),
+      bucket("Snapshots", names.snapshotBucket, [
+        {
+          expiration: Duration.days(storage.snapshotExpirationDays),
+          noncurrentVersionExpiration: Duration.days(1),
+        },
+      ]),
+    ];
   }
 }

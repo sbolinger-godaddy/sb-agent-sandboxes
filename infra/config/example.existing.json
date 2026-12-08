@@ -1,0 +1,55 @@
+{
+  "name": "sb",
+  "account": "123456789012",
+  "region": "us-west-2",
+  "network": {
+    "existing": {
+      "vpcId": "vpc-REPLACE_ME",
+      "privateSubnets": [
+        { "subnetId": "subnet-REPLACE_ME-a", "availabilityZone": "us-west-2a" },
+        { "subnetId": "subnet-REPLACE_ME-b", "availabilityZone": "us-west-2b" }
+      ]
+    }
+  },
+  "host": {
+    "instanceType": "c8i.2xlarge",
+    "nestedVirtualization": true,
+    "rootVolumeGb": 50,
+    "stateVolumeGb": 100,
+    "stateVolumeIops": 3000,
+    "stateVolumeThroughputMbps": 125,
+    "sandboxUid": 64000,
+    "existingInstanceRoleArn": "arn:aws:iam::123456789012:role/REPLACE_ME-sb-host"
+  },
+  "secrets": {
+    "prefix": "sb",
+    "create": false
+  },
+  "logs": {
+    "existing": {
+      "controlPlaneLogGroupName": "/REPLACE_ME/sb/control-plane",
+      "egressAuditLogGroupName": "/REPLACE_ME/sb/egress-audit"
+    }
+  },
+  "storage": {
+    "existing": {
+      "artifactBucketName": "REPLACE_ME-sb-artifacts",
+      "snapshotBucketName": "REPLACE_ME-sb-snapshots"
+    }
+  },
+  "access": {
+    "operatorPrincipals": ["arn:aws:iam::123456789012:role/REPLACE_ME-operator-role"],
+    "createOperatorPolicy": false
+  },
+  "llm": {
+    "assumeRoleArns": [],
+    "executeApiArns": [],
+    "bedrockArns": []
+  },
+  "cdk": {
+    "synthesizer": "legacy"
+  },
+  "tags": {
+    "project": "sb-agent-sandboxes"
+  }
+}

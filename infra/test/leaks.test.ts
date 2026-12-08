@@ -1,13 +1,15 @@
 /**
- * Public shape, private values: nothing synthesized from the example config
- * may name a real account or match a gitleaks rule. The only account id
+ * Public shape, private values: nothing synthesized from either example
+ * config (nor what `emit-policies` prints) may name a real account or
+ * resource, or match a gitleaks rule. The only account id
  * allowed is the documentation placeholder; the patterns are the custom
  * rules from `.gitleaks.toml` (CI also runs gitleaks itself on every commit).
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PLACEHOLDER_ACCOUNT } from "../src/config.js";
-import { synth } from "./synth.js";
+import { emitPolicies } from "../src/policies.js";
+import { exampleConfig, existingConfig, synthAny } from "./synth.js";
 
 const ALLOWED_ACCOUNTS = new Set([PLACEHOLDER_ACCOUNT, "111122223333"]);
 
@@ -30,9 +32,16 @@ const CREDENTIALS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
 ];
 
-describe("synthesized templates", () => {
-  const { templates } = synth();
-  const text = JSON.stringify(Object.values(templates).map((t) => t.toJSON()));
+describe.each([
+  ["greenfield", exampleConfig],
+  ["existing environment", existingConfig],
+])("synthesized templates (%s)", (_, config) => {
+  const { templates } = synthAny(config());
+  // The templates, plus what emit-policies prints for an IAM owner.
+  const text = JSON.stringify([
+    ...Object.values(templates).map((t) => t.toJSON()),
+    emitPolicies(config()),
+  ]);
 
   it("contain no 12-digit number except the placeholder account", () => {
     const accounts = new Set(text.match(/(?<!\d)\d{12}(?!\d)/g) ?? []);
@@ -58,14 +67,28 @@ describe("synthesized templates", () => {
     expect(CREDENTIALS.flatMap((re) => text.match(re) ?? [])).toEqual([]);
   });
 
+  it("contain no real VPC, subnet, security group or instance id", () => {
+    // Real resource ids belong in a local config, never in an example.
+    expect(text.match(/\b(?:vpc|subnet|i|sg)-[0-9a-f]{8,17}\b/g) ?? []).toEqual([]);
+  });
+
   it("never set a secret value", () => {
-    const secrets = templates.secrets.findResources("AWS::SecretsManager::Secret");
-    expect(Object.keys(secrets).length).toBeGreaterThan(0);
-    for (const secret of Object.values(secrets)) {
+    const secrets = Object.values(templates).flatMap((t) =>
+      Object.values(t.findResources("AWS::SecretsManager::Secret")),
+    );
+    for (const secret of secrets) {
       expect(secret.Properties).not.toHaveProperty("SecretString");
       expect(secret.Properties).not.toHaveProperty("GenerateSecretString");
       expect(secret.Properties).not.toHaveProperty("SecretBinary");
     }
+  });
+});
+
+describe("the greenfield secrets stack", () => {
+  it("creates secrets (so the secret-value check above is not vacuous)", () => {
+    const { templates } = synthAny(exampleConfig());
+    const secrets = templates.secrets?.findResources("AWS::SecretsManager::Secret") ?? {};
+    expect(Object.keys(secrets).length).toBeGreaterThan(0);
   });
 });
 

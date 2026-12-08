@@ -1,0 +1,139 @@
+/**
+ * The existing-environment mode (`config/example.existing.json`): the app
+ * imports the VPC, buckets, log groups and instance role, and creates
+ * nothing a locked-down account would refuse (docs/aws.md, "Deploying into
+ * an existing VPC and account baseline").
+ */
+import { Match } from "aws-cdk-lib/assertions";
+import { describe, expect, it } from "vitest";
+import { existingConfig, existingRaw, synthAny } from "./synth.js";
+
+/** Resource types a deployer in a locked-down account typically may not create. */
+const FORBIDDEN = [
+  "AWS::EC2::VPC",
+  "AWS::EC2::Subnet",
+  "AWS::EC2::NatGateway",
+  "AWS::EC2::InternetGateway",
+  "AWS::EC2::VPCEndpoint",
+  "AWS::EC2::FlowLog",
+  "AWS::S3::Bucket",
+  "AWS::IAM::Role",
+  "AWS::IAM::Policy",
+  "AWS::IAM::ManagedPolicy",
+  "AWS::Lambda::Function",
+];
+
+const types = (templates: ReturnType<typeof synthAny>["templates"]) =>
+  Object.values(templates).flatMap((t) =>
+    Object.values(t.toJSON().Resources as Record<string, { Type: string }>).map((r) => r.Type),
+  );
+
+describe("existing environment", () => {
+  const { stacks, templates } = synthAny(existingConfig());
+  const host = templates.host;
+
+  it("instantiates only the host stack", () => {
+    expect(stacks.network).toBeUndefined();
+    expect(stacks.storage).toBeUndefined();
+    expect(stacks.secrets).toBeUndefined();
+    expect(Object.keys(templates)).toEqual(["host"]);
+  });
+
+  it("creates no VPC, NAT, endpoint, bucket, IAM role or policy, or Lambda", () => {
+    const created = new Set(types(templates));
+    for (const type of FORBIDDEN) expect(created.has(type), type).toBe(false);
+  });
+
+  it("creates only an instance profile for the imported role", () => {
+    host.resourceCountIs("AWS::IAM::InstanceProfile", 1);
+    host.hasResourceProperties("AWS::IAM::InstanceProfile", {
+      Roles: ["REPLACE_ME-sb-host"],
+    });
+    host.hasResourceProperties("AWS::EC2::Instance", {
+      IamInstanceProfile: { Ref: "HostProfile" },
+    });
+  });
+
+  it("uses an existing instance profile as is, creating no IAM resource", () => {
+    const raw = existingRaw();
+    const { existingInstanceRoleArn: _, ...hostConfig } = raw.host as Record<string, unknown>;
+    const config = existingConfig({
+      host: { ...hostConfig, existingInstanceProfileName: "REPLACE_ME-sb-host" },
+    });
+    const t = synthAny(config).templates.host;
+    expect(types({ host: t }).filter((type) => type.startsWith("AWS::IAM::"))).toEqual([]);
+    t.hasResourceProperties("AWS::EC2::Instance", { IamInstanceProfile: "REPLACE_ME-sb-host" });
+  });
+
+  it("puts the host and its state volume in the first existing subnet and its AZ", () => {
+    host.hasResourceProperties("AWS::EC2::Instance", {
+      SubnetId: "subnet-REPLACE_ME-a",
+      InstanceType: "c8i.2xlarge",
+    });
+    host.hasResourceProperties("AWS::EC2::Volume", {
+      AvailabilityZone: "us-west-2a",
+      Size: 100,
+      VolumeType: "gp3",
+      Encrypted: true,
+    });
+    host.hasResourceProperties("AWS::EC2::SecurityGroup", { VpcId: "vpc-REPLACE_ME" });
+  });
+
+  it("keeps the host's security properties: no inbound, IMDSv2 hop 1, nested virtualization", () => {
+    host.hasResourceProperties("AWS::EC2::SecurityGroup", {
+      SecurityGroupIngress: Match.absent(),
+    });
+    expect(host.findResources("AWS::EC2::SecurityGroupIngress")).toEqual({});
+    host.hasResourceProperties("AWS::EC2::LaunchTemplate", {
+      LaunchTemplateData: {
+        MetadataOptions: { HttpTokens: "required", HttpPutResponseHopLimit: 1 },
+        CpuOptions: { NestedVirtualization: "enabled" },
+      },
+    });
+    const [instance] = Object.values(host.findResources("AWS::EC2::Instance"));
+    expect(instance?.Properties.NetworkInterfaces).toBeUndefined();
+    expect(instance?.Properties.KeyName).toBeUndefined();
+  });
+
+  it("points the bootstrap and SSM documents at the existing buckets and log groups", () => {
+    const documents = JSON.stringify(host.findResources("AWS::SSM::Document"));
+    expect(documents).toContain("SB_ARTIFACT_BUCKET=REPLACE_ME-sb-artifacts");
+    expect(documents).toContain("SB_LOG_GROUP=/REPLACE_ME/sb/control-plane");
+    expect(documents).toContain("SB_AUDIT_LOG_GROUP=/REPLACE_ME/sb/egress-audit");
+    expect(documents).toContain("mkfs.xfs -m reflink=1");
+    host.resourceCountIs("AWS::SSM::Document", 2);
+    host.resourceCountIs("AWS::SSM::Association", 1);
+    host.hasOutput("ArtifactBucket", { Value: "REPLACE_ME-sb-artifacts" });
+  });
+
+  it("outputs the operator policy instead of creating it", () => {
+    const output = host.findOutputs("OperatorPolicyDocument");
+    expect(Object.keys(output)).toHaveLength(1);
+    expect(JSON.stringify(output)).toContain("ssm:SessionDocumentAccessCheck");
+  });
+
+  it("creates the log groups when only the buckets exist", () => {
+    const { logs: _, ...raw } = existingRaw();
+    const { stacks: s, templates: t } = synthAny(existingConfig({ ...raw, logs: undefined }));
+    expect(s.storage).toBeDefined();
+    expect(t.storage?.findResources("AWS::S3::Bucket")).toEqual({});
+    t.storage?.hasResourceProperties("AWS::Logs::LogGroup", { LogGroupName: "/sb/egress-audit" });
+    t.storage?.resourceCountIs("AWS::Logs::LogGroup", 2);
+  });
+
+  it("creates the role from the same statements when no existing role is given", () => {
+    const { existingInstanceRoleArn: _, ...hostConfig } = existingRaw().host as Record<
+      string,
+      unknown
+    >;
+    const t = synthAny(existingConfig({ host: hostConfig })).templates.host;
+    t.resourceCountIs("AWS::IAM::Role", 1);
+    t.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({ Resource: "arn:aws:s3:::REPLACE_ME-sb-artifacts/*" }),
+        ]),
+      }),
+    });
+  });
+});
