@@ -1,0 +1,42 @@
+{
+  "stateDir": "./.sb-state",
+  "api": { "host": "127.0.0.1", "port": 7878 },
+  "sandbox": { "type": "docker" },
+  "egress": { "audit": { "stderr": true, "file": "egress-audit.jsonl" } },
+  "profiles": [
+    {
+      "name": "base",
+      "image": "node:22-bookworm-slim",
+      "cpu": 2,
+      "memoryMb": 2048,
+      "egressPolicy": "none"
+    }
+  ],
+  "egressPolicies": [{ "name": "none", "rules": [] }],
+  "providers": [
+    {
+      "id": "gateway",
+      "type": "openai-compatible",
+      "baseUrl": "https://llm-gateway.example.com/v1",
+      "auth": {
+        "type": "iam-token-exchange",
+        "tokenEndpoints": [
+          {
+            "url": "https://iam-token.us-west-2.sso.example.com/v2/tokens/AWS_IAM",
+            "region": "us-west-2"
+          },
+          {
+            "url": "https://iam-token.us-east-1.sso.example.com/v2/tokens/AWS_IAM",
+            "region": "us-east-1"
+          }
+        ],
+        "service": "execute-api",
+        "tokenField": "token",
+        "cacheSeconds": 300
+      },
+      "headers": { "x-api-version": "2024-01-01" },
+      "models": [{ "id": "gpt-4.1", "contextWindow": 1000000, "maxTokens": 32768 }]
+    }
+  ],
+  "defaultModel": { "provider": "gateway", "model": "gpt-4.1" }
+}

@@ -70,6 +70,8 @@ chmod 600 secrets.local.json
 
 `secrets.local.json` is matched by `.gitignore`. Point `defaultModel` at a configured provider, for example `{ "provider": "anthropic", "model": "claude-sonnet-5-5" }` (any id from pi-ai's Anthropic catalog) or `{ "provider": "openai", "model": "gpt-4o-mini" }`, and restart `sb serve`. New sessions use the new default; the file is re-read on every request, so rotating a key needs no restart. The key is only used in the control plane's outbound model requests and never reaches the sandbox.
 
+For an LLM gateway that authenticates by AWS principal, see the `sigv4-gateway` provider and `openai-compatible` with `iam-token-exchange` auth (a SigV4-signed token exchange, example in `sb.config.gateway.example.json`) in [docs/control-plane.md](docs/control-plane.md#llm-providers).
+
 If the agent asks a question, `sb send` exits with status 3 and prints the command to answer it: `pnpm sb answer 2 "use main"`.
 
 ## Development

@@ -94,7 +94,7 @@ Edit it:
 - `account`, `region`, and `network.availabilityZones` (names from `aws ec2 describe-availability-zones`; the host goes in the first one).
 - `access.operatorPrincipals`: the IAM roles (or users) of this account that will operate the system. The stack attaches the operator policy to them, and they belong in the control plane's SigV4 allowlist (step 5). For SSO this is the role behind your permission set, for example `arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_<set>_<id>`.
 - `secrets.names`: every secret your config references (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, ...).
-- `llm`: only if you use a `sigv4-gateway` provider. List the role to assume and/or the execute-api or Bedrock ARNs.
+- `llm`: only if you use a `sigv4-gateway` provider or `iam-token-exchange` auth. List the role to assume and/or the execute-api (gateway or token endpoint) or Bedrock ARNs.
 - Optional: `host.instanceType`, volume sizes, retention.
 
 ### 2. Bootstrap and deploy

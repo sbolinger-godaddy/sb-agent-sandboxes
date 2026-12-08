@@ -172,7 +172,7 @@ export async function startControlPlane(
 ): Promise<ControlPlane> {
   const logger = options.logger ?? jsonLogger();
   const secrets = secretBackend(config);
-  const models = buildModels(config.providers, secrets ? { secrets } : {});
+  const models = buildModels(config.providers, { logger, ...(secrets ? { secrets } : {}) });
   const { authenticator, tls, tokenPath } = await apiAuth(config, logger);
   const egress = await egressBroker(config, secrets);
   let sessions: SessionManager;
