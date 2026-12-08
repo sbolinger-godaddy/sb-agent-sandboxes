@@ -28,7 +28,7 @@ The control plane (`packages/control-plane`) is the one long-running service. It
 | `sandbox/guest-channel.ts` | Host side of the guest protocol: validation, request correlation, reconnects. |
 | `sandbox/execution-env.ts` | Pi Durable's `ExecutionEnv` on top of the guest channel. |
 | `agent/extension.ts` | The `ask_user` tool and the sandbox system prompt section. |
-| `providers/` | Builds pi-ai `Models` from config, including the `sigv4-gateway` provider; extension point for new provider types. |
+| `providers/` | Builds pi-ai `Models` from config, including the `sigv4-gateway` provider and `iam-token-exchange` auth; extension point for new provider types. |
 | `api/` | HTTP + WebSocket server, the `Authenticator` interface, event translation. |
 | `config.ts` | The zod schema for `sb.config.json`. |
 
@@ -95,7 +95,7 @@ It passes Pi Durable's ExecutionEnv conformance suite against the real guest age
 |---|---|
 | `fake` | Deterministic scripted turns, for tests and demos. A run picks the first script whose `match` occurs in the latest user message, then the turn at "assistant messages since that user message", so a request retried after a crash gets the same turn. |
 | `anthropic` | pi-ai's Anthropic catalog and API. |
-| `openai-compatible` | pi-ai's chat-completions API against any `baseUrl` (OpenAI, vLLM, Ollama, a proxy), with explicitly listed models. |
+| `openai-compatible` | pi-ai's chat-completions API against any `baseUrl` (OpenAI, vLLM, Ollama, a proxy), with explicitly listed models. The key is `apiKeySecret`, nothing (keyless local servers), or an `auth` exchange ([IAM token exchange](#iam-token-exchange)). Optional `headers` adds static request headers, such as an API version; they are public config, never secrets, and cannot override `authorization`, `host`, `content-length` or `transfer-encoding`. |
 | `sigv4-gateway` | An LLM gateway authenticated by AWS principal: a thin SigV4 auth layer over a wire format pi-ai already speaks (below). |
 
 Keys are never in the config. A provider names `apiKeySecret`, which is resolved through the configured `SecretBackend` (`file` or `env`) on every request, used for the outbound request only, and never logged, stored in a conversation, or sent to a sandbox. Ambient variables such as `OPENAI_API_KEY` are not consulted.
@@ -127,6 +127,51 @@ PLAN.md's enterprise gateway authenticates callers by AWS principal. The control
 Both formats are tested against local mock gateways that re-verify the signature. Credentials are used only in the control plane, only for requests to `baseUrl`, and never logged. A sandbox has no route to the gateway at all. `AWS_BEARER_TOKEN_BEDROCK` or `AWS_BEDROCK_SKIP_AUTH` in the environment would make pi-ai's Bedrock client skip SigV4, so the provider refuses to run while either is set.
 
 **Adding a third format**: add it to the `format` enum in `SigV4GatewayProviderSchema` and `SIGV4_GATEWAY_FORMATS`, and add a case in `formatApi()` in `providers/sigv4.ts`. The case returns the pi-ai `ProviderStreams` for the wire format and how credentials reach it: `sigv4Fetch()` for any HTTP+JSON API whose pi-ai implementation takes a custom `fetch` (Anthropic Messages, OpenAI Responses), or request `env` credentials for AWS SDK clients. A gateway with a wire format pi-ai does not speak needs its own `ProviderStreams` adapter, written the same way as pi-ai's.
+
+### IAM token exchange
+
+Some enterprise LLM gateways speak the OpenAI chat-completions API but authenticate callers by AWS principal indirectly: the caller SigV4-signs a request to a separate *token endpoint*, gets a short-lived bearer token (usually a JWT) back, and sends that as the OpenAI API key. Neither `sigv4-gateway` format covers this, because the gateway itself never sees a signature. `openai-compatible` does it with `auth`:
+
+```json
+{
+  "id": "gateway",
+  "type": "openai-compatible",
+  "baseUrl": "https://llm-gateway.example.com/v1",
+  "auth": {
+    "type": "iam-token-exchange",
+    "tokenEndpoints": [
+      { "url": "https://iam-token.us-west-2.sso.example.com/v2/tokens/AWS_IAM", "region": "us-west-2" },
+      { "url": "https://iam-token.us-east-1.sso.example.com/v2/tokens/AWS_IAM", "region": "us-east-1" }
+    ],
+    "service": "execute-api",
+    "tokenField": "token",
+    "cacheSeconds": 300,
+    "assumeRoleArn": "arn:aws:iam::<account>:role/<gateway-caller>"
+  },
+  "models": [{ "id": "gpt-4.1", "contextWindow": 1000000, "maxTokens": 32768 }]
+}
+```
+
+`sb.config.gateway.example.json` is a complete config built around it. `auth` and `apiKeySecret` are mutually exclusive.
+
+| Field | Meaning |
+|---|---|
+| `tokenEndpoints` | Tried in order, typically the primary region and then fallbacks. Each request is an empty `POST`, signed for that entry's `region`. Any failure (network error, a 10 s timeout, a status other than 200 or 201, a body that is not JSON or has no string at `tokenField`) moves on to the next. https only; plain http is accepted for loopback hosts, for tests. |
+| `service` | SigV4 service name the token endpoint verifies. Default `execute-api` (API Gateway with IAM auth). |
+| `tokenField` | Top-level field of the JSON response that holds the token. Default `token`. |
+| `cacheSeconds` | Reuse a token for at most this long. Default 300; 0 exchanges per request. |
+| `assumeRoleArn` | `sts:AssumeRole` into this role from the default chain's identity before signing. |
+
+The signed headers are `host`, `x-amz-date`, `x-amz-security-token` (present for instance-role, SSO and assumed-role credentials) and `user-agent`. The request has no body and no `content-type`.
+
+The token is cached in process memory. If it is a JWT with an `exp` claim, the cache expires 30 seconds before `exp` when that is sooner than `cacheSeconds`. The JWT is decoded only for `exp`; its signature is not verified, since the gateway does that. Concurrent requests share one exchange. If the gateway answers `401`, the provider drops the cached token, exchanges a fresh one and replays the request once. The token is sent only to `baseUrl`'s origin (never across a redirect), and neither it nor any of its claims is logged: log lines and errors name the endpoint host, region and status only.
+
+**Credentials.** The same AWS default chain as `sigv4-gateway`. On the AWS host that is the instance role, so the gateway's token endpoint must authorize the host's role, or `assumeRoleArn`. The host role also needs IAM permission for the call: list the token endpoints' execute-api ARNs (`llm.executeApiArns`) and/or the role (`llm.assumeRoleArns`) in the infra config ([aws.md](aws.md#1-configure)). Locally, the chain finds SSO or other profile credentials through `AWS_PROFILE`:
+
+```sh
+aws sso login --profile <profile>
+AWS_PROFILE=<profile> pnpm sb serve
+```
 
 ## Local API
 

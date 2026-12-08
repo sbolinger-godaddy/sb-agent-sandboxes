@@ -31,6 +31,16 @@ describe("sb.config.example.json", () => {
   });
 });
 
+describe("sb.config.gateway.example.json", () => {
+  it("is a valid config with an iam-token-exchange gateway and no secrets backend", async () => {
+    const url = new URL("../../../sb.config.gateway.example.json", import.meta.url);
+    const config = parseConfig(JSON.parse(await readFile(url, "utf8")), "/repo");
+    const gateway = config.providers.find((p) => p.id === config.defaultModel.provider);
+    expect(gateway?.type === "openai-compatible" && gateway.auth?.type).toBe("iam-token-exchange");
+    expect(config.secrets).toBeUndefined();
+  });
+});
+
 describe("infra/config/sb.config.host.example.json", () => {
   it("is a valid config for the AWS host: Firecracker, Secrets Manager, SigV4", async () => {
     const url = new URL("../../../infra/config/sb.config.host.example.json", import.meta.url);
