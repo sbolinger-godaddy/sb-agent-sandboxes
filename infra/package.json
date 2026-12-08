@@ -9,6 +9,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "synth": "cdk synth --quiet -c config=config/example.json",
+    "synth:existing": "cdk synth --quiet -c config=config/example.existing.json",
+    "emit-policies": "tsx bin/emit-policies.ts",
     "cdk": "cdk"
   },
   "dependencies": {
