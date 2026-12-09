@@ -1907,7 +1907,7 @@ exports[`stack snapshots > storage matches its snapshot 1`] = `
         "OwnershipControls": {
           "Rules": [
             {
-              "ObjectOwnership": "BucketOwnerPreferred",
+              "ObjectOwnership": "BucketOwnerEnforced",
             },
           ],
         },
