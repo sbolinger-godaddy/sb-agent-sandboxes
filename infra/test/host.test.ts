@@ -106,6 +106,17 @@ describe("sandbox host", () => {
     });
   });
 
+  it("attaches iam.permissionsBoundaryArn to the instance role, and none otherwise", () => {
+    const arn = "arn:aws:iam::123456789012:policy/team-boundary";
+    const t = synth(exampleConfig({ iam: { permissionsBoundaryArn: arn } })).templates.host;
+    t.hasResourceProperties("AWS::IAM::Role", { PermissionsBoundary: arn });
+    for (const r of Object.values(templates.host.findResources("AWS::IAM::Role"))) {
+      expect(
+        (r as { Properties: Record<string, unknown> }).Properties.PermissionsBoundary,
+      ).toBeUndefined();
+    }
+  });
+
   it("names the IAM resources with iam.namePrefix when set, and lets CloudFormation name them otherwise", () => {
     const t = synth(exampleConfig({ iam: { namePrefix: "team-custom-" } })).templates.host;
     t.hasResourceProperties("AWS::IAM::Role", { RoleName: "team-custom-sb-host" });

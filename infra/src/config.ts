@@ -30,6 +30,7 @@ export const LOG_RETENTION_DAYS = [
 
 const ROLE_OR_USER_ARN = /^arn:aws[a-z-]*:iam::\d{12}:(?:role|user)\/[\w+=,.@/-]+$/;
 const ROLE_ARN = /^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@/-]+$/;
+const POLICY_ARN = /^arn:aws[a-z-]*:iam::\d{12}:policy\/[\w+=,.@/-]+$/;
 
 /**
  * A string matching `re`, or one still holding `REPLACE_ME`, so the example
@@ -373,6 +374,13 @@ export const InfraConfigSchema = z
           .string()
           .regex(/^[\w+=,.@-]{1,40}$/, "not a valid IAM name prefix")
           .optional(),
+        /**
+         * A managed policy to attach as the permissions boundary of the
+         * instance role, for accounts whose service control policy refuses
+         * `iam:CreateRole` without one. It caps what the role can ever do;
+         * the role's own policy stays as narrow as before. Unset: none.
+         */
+        permissionsBoundaryArn: z.string().regex(POLICY_ARN).optional(),
       })
       .prefault({}),
     /** Tags on every resource. */
@@ -442,6 +450,7 @@ export function parseInfraConfig(raw: unknown, options: { deploy: boolean }): In
     ...config.access.operatorPrincipals,
     ...config.llm.assumeRoleArns,
     ...(config.host.existingInstanceRoleArn ? [config.host.existingInstanceRoleArn] : []),
+    ...(config.iam.permissionsBoundaryArn ? [config.iam.permissionsBoundaryArn] : []),
   ].filter((arn) => !arn.includes(`:${config.account}:`));
   if (foreign.length > 0) {
     throw new Error(`these principals are not in account ${config.account}: ${foreign.join(", ")}`);

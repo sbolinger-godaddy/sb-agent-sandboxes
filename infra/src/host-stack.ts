@@ -280,8 +280,18 @@ export class HostStack extends Stack {
     if (existingInstanceRoleArn) {
       role = iam.Role.fromRoleArn(this, "HostRole", existingInstanceRoleArn, { mutable: false });
     } else {
+      const boundary = config.iam.permissionsBoundaryArn;
       created = new iam.Role(this, "HostRole", {
         ...(prefix ? { roleName: `${prefix}${config.name}-host` } : {}),
+        ...(boundary
+          ? {
+              permissionsBoundary: iam.ManagedPolicy.fromManagedPolicyArn(
+                this,
+                "HostRoleBoundary",
+                boundary,
+              ),
+            }
+          : {}),
         assumedBy: new iam.ServicePrincipal(HOST_ROLE_SERVICE),
         description: "sb-agent-sandboxes sandbox host",
         managedPolicies: HOST_MANAGED_POLICIES.map((name) =>

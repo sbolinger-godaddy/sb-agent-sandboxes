@@ -184,6 +184,8 @@ export interface EmittedPolicies {
     policy: PolicyJson;
     /** AWS managed policies to attach (`aws iam attach-role-policy`). */
     managedPolicyArns: string[];
+    /** `iam.permissionsBoundaryArn`, if set (`aws iam create-role --permissions-boundary`). */
+    permissionsBoundaryArn?: string;
   };
   operatorPolicy: {
     policy: PolicyJson;
@@ -221,6 +223,9 @@ export function emitPolicies(
       trustPolicy: render([trust]),
       policy: render(hostRoleStatements(config).statements),
       managedPolicyArns: HOST_MANAGED_POLICIES.map((name) => `arn:${p}:iam::aws:policy/${name}`),
+      ...(config.iam.permissionsBoundaryArn
+        ? { permissionsBoundaryArn: config.iam.permissionsBoundaryArn }
+        : {}),
     },
     operatorPolicy: {
       policy: render(operatorStatements(config, instanceArn(config, hostInstanceId))),
