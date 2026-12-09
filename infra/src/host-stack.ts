@@ -28,7 +28,6 @@
  * `host.existingInstanceProfileName`). The security group, the instance,
  * its state volume and the SSM documents are the same in every mode.
  */
-import { readFileSync } from "node:fs";
 import {
   Annotations,
   CfnOutput,
@@ -43,6 +42,13 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import type { Construct } from "constructs";
+import {
+  BOOTSTRAP_PATHS,
+  BOOTSTRAP_SCRIPT,
+  bootstrapEnv,
+  RUN_BOOTSTRAP,
+  renderEnv,
+} from "./bootstrap.js";
 import type { InfraConfig } from "./config.js";
 import { acknowledge } from "./nag.js";
 import { resourceNames } from "./names.js";
@@ -53,7 +59,6 @@ import {
   instanceArn,
   operatorStatements,
 } from "./policies.js";
-import { ARTIFACT_KEYS, HOST_PATHS, HOST_VERSIONS } from "./versions.js";
 
 export interface HostStackProps extends StackProps {
   config: InfraConfig;
@@ -64,8 +69,6 @@ export interface HostStackProps extends StackProps {
 
 /** The API's port on the host's loopback; SSM port-forwarding targets it. */
 export const API_PORT = 7878;
-
-const BOOTSTRAP = readFileSync(new URL("../assets/bootstrap.sh", import.meta.url), "utf8");
 
 export class HostStack extends Stack {
   readonly instance: ec2.CfnInstance;
@@ -116,28 +119,7 @@ export class HostStack extends Stack {
     // runs. User data stays a fixed stub: changing user data on a running
     // instance makes CloudFormation stop and start it (killing every VM),
     // and cloud-init would not re-run it anyway.
-    const env: Record<string, string> = {
-      SB_ARTIFACT_BUCKET: names.artifactBucket,
-      SB_REGION: this.region,
-      SB_STATE_VOLUME_ID: stateVolume.volumeId,
-      SB_SANDBOX_UID: String(config.host.sandboxUid),
-      SB_NODE_VERSION: HOST_VERSIONS.node.version,
-      SB_NODE_SHA256: HOST_VERSIONS.node.sha256,
-      SB_FC_VERSION: HOST_VERSIONS.firecracker.version,
-      SB_FC_SHA256: HOST_VERSIONS.firecracker.sha256,
-      SB_LOG_GROUP: names.controlPlaneLogGroup,
-      SB_AUDIT_LOG_GROUP: names.auditLogGroup,
-      SB_STATE_MOUNT: HOST_PATHS.stateMount,
-      SB_APP_DIR: HOST_PATHS.app,
-      SB_IMAGES_DIR: HOST_PATHS.images,
-      SB_CONFIG_PATH: HOST_PATHS.config,
-      SB_LOG_PATH: HOST_PATHS.log,
-      SB_AUDIT_LOG_PATH: HOST_PATHS.auditLog,
-      SB_KEY_CONTROL_PLANE: ARTIFACT_KEYS.controlPlane,
-      SB_KEY_IMAGES_PREFIX: ARTIFACT_KEYS.imagesPrefix,
-      SB_KEY_MANIFEST: ARTIFACT_KEYS.manifest,
-      SB_KEY_HOST_CONFIG: ARTIFACT_KEYS.hostConfig,
-    };
+    const env = bootstrapEnv(config, stateVolume.volumeId);
     const userData = ec2.UserData.forLinux();
     userData.addCommands(
       "# sb sandbox host: configured by the update-host SSM document (see docs/aws.md).",
@@ -313,9 +295,6 @@ export class HostStack extends Stack {
   /** `<name>-update-host` (re-run the bootstrap) and `<name>-api-port-forward` (the client path). */
   private ssmDocuments(config: InfraConfig, env: Record<string, string>): void {
     const names = resourceNames(config);
-    const envFile = Object.entries(env)
-      .map(([k, v]) => `${k}=${v}`)
-      .join("\n");
     const update = new ssm.CfnDocument(this, "UpdateHostDocument", {
       name: names.updateHostDocument,
       documentType: "Command",
@@ -334,10 +313,10 @@ export class HostStack extends Stack {
               runCommand: [
                 "set -euo pipefail",
                 "install -d -m 0700 /etc/sb /opt/sb",
-                `cat > /etc/sb/bootstrap.env <<'ENV'\n${envFile}\nENV`,
-                `cat > /opt/sb/bootstrap.sh <<'SB_BOOTSTRAP'\n${BOOTSTRAP}SB_BOOTSTRAP`,
-                "chmod 0700 /opt/sb/bootstrap.sh",
-                "set -a; . /etc/sb/bootstrap.env; set +a; exec /opt/sb/bootstrap.sh",
+                `cat > ${BOOTSTRAP_PATHS.env} <<'ENV'\n${renderEnv(env)}\nENV`,
+                `cat > ${BOOTSTRAP_PATHS.script} <<'SB_BOOTSTRAP'\n${BOOTSTRAP_SCRIPT}SB_BOOTSTRAP`,
+                `chmod 0700 ${BOOTSTRAP_PATHS.script}`,
+                RUN_BOOTSTRAP,
               ],
             },
           },
