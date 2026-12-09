@@ -350,6 +350,20 @@ export const InfraConfigSchema = z
         synthesizer: z.enum(["default", "cli-credentials", "legacy"]).default("default"),
       })
       .prefault({}),
+    iam: z
+      .strictObject({
+        /**
+         * Prefix for the names of the IAM resources this app creates (the
+         * instance role and profile, the operator policy), for accounts
+         * whose deployer may only create roles matching a pattern such as
+         * `team-custom-*`. Unset: CloudFormation generates the names.
+         */
+        namePrefix: z
+          .string()
+          .regex(/^[\w+=,.@-]{1,40}$/, "not a valid IAM name prefix")
+          .optional(),
+      })
+      .prefault({}),
     /** Tags on every resource. */
     tags: z.record(z.string(), z.string()).default({}),
   })

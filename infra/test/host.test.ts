@@ -86,6 +86,26 @@ describe("sandbox host", () => {
     });
   });
 
+  it("names the IAM resources with iam.namePrefix when set, and lets CloudFormation name them otherwise", () => {
+    const t = synth(exampleConfig({ iam: { namePrefix: "team-custom-" } })).templates.host;
+    t.hasResourceProperties("AWS::IAM::Role", { RoleName: "team-custom-sb-host" });
+    t.hasResourceProperties("AWS::IAM::InstanceProfile", {
+      InstanceProfileName: "team-custom-sb-host",
+    });
+    t.hasResourceProperties("AWS::IAM::ManagedPolicy", {
+      ManagedPolicyName: "team-custom-sb-operator",
+    });
+    for (const [type, key] of [
+      ["AWS::IAM::Role", "RoleName"],
+      ["AWS::IAM::InstanceProfile", "InstanceProfileName"],
+      ["AWS::IAM::ManagedPolicy", "ManagedPolicyName"],
+    ] as const) {
+      for (const r of Object.values(templates.host.findResources(type))) {
+        expect((r as { Properties: Record<string, unknown> }).Properties[key]).toBeUndefined();
+      }
+    }
+  });
+
   it("grants the instance role no service-wide or IAM actions", () => {
     const all = statements(host, "AWS::IAM::Policy");
     expect(all.length).toBeGreaterThan(0);
