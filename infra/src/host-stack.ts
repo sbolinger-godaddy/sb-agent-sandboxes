@@ -265,6 +265,7 @@ export class HostStack extends Stack {
     created: iam.Role | undefined;
   } {
     const { existingInstanceRoleArn, existingInstanceProfileName } = config.host;
+    const prefix = config.iam.namePrefix;
     if (existingInstanceProfileName) {
       return { role: undefined, profileName: existingInstanceProfileName, created: undefined };
     }
@@ -274,6 +275,7 @@ export class HostStack extends Stack {
       role = iam.Role.fromRoleArn(this, "HostRole", existingInstanceRoleArn, { mutable: false });
     } else {
       created = new iam.Role(this, "HostRole", {
+        ...(prefix ? { roleName: `${prefix}${config.name}-host` } : {}),
         assumedBy: new iam.ServicePrincipal(HOST_ROLE_SERVICE),
         description: "sb-agent-sandboxes sandbox host",
         managedPolicies: HOST_MANAGED_POLICIES.map((name) =>
@@ -295,7 +297,10 @@ export class HostStack extends Stack {
       ]);
       role = created;
     }
-    const profile = new iam.CfnInstanceProfile(this, "HostProfile", { roles: [role.roleName] });
+    const profile = new iam.CfnInstanceProfile(this, "HostProfile", {
+      ...(prefix ? { instanceProfileName: `${prefix}${config.name}-host` } : {}),
+      roles: [role.roleName],
+    });
     return { role, profileName: profile.ref, created };
   }
 
@@ -395,6 +400,9 @@ export class HostStack extends Stack {
     // principals this stack does not own (addManagedPolicy on an imported
     // role would silently do nothing).
     const policy = new iam.ManagedPolicy(this, "OperatorPolicy", {
+      ...(config.iam.namePrefix
+        ? { managedPolicyName: `${config.iam.namePrefix}${config.name}-operator` }
+        : {}),
       roles: principals
         .filter((arn) => arn.includes(":role/"))
         .map((arn) => iam.Role.fromRoleArn(this, `Operator${nameOf(arn)}`, arn)),
