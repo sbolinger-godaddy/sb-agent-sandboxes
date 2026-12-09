@@ -14,7 +14,7 @@ import { App, Stack } from "aws-cdk-lib";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { type InfraConfig, secretPrefix } from "./config.js";
 import { FEATURE_FLAGS } from "./flags.js";
-import { partition, resourceNames } from "./names.js";
+import { operatorDocuments, partition, resourceNames } from "./names.js";
 
 /** IAM policy variable (not a JS template): the caller's user id. */
 const AWS_USERID = ["$", "{aws:userid}"].join("");
@@ -123,16 +123,21 @@ export function hostRoleStatements(config: InfraConfig): HostRolePolicy {
 
 /**
  * The operator policy: start an SSM session on the host with the
- * port-forward document only, re-run the update document, and end or
- * resume their own sessions. `instanceArn` may be a CDK token (the stack)
- * or a literal (`emit-policies`).
+ * port-forward document only, re-run the bootstrap, and end or resume
+ * their own sessions. With `host.ssmDocuments` the documents are this
+ * deployment's own, which pin the API port and run only the bootstrap.
+ * Without, they are AWS's, which pin neither: `AWS-StartPortForwardingSession`
+ * forwards to any port on the host, and `AWS-RunShellScript` runs any
+ * command as root, so the policy then makes its principals host
+ * administrators (docs/aws.md). `instanceArn` may be a CDK token (the
+ * stack) or a literal (`emit-policies`).
  */
 export function operatorStatements(
   config: InfraConfig,
   instanceArn: string,
 ): iam.PolicyStatement[] {
-  const names = resourceNames(config);
   const ssm = `arn:${partition(config.region)}:ssm:${config.region}:${config.account}`;
+  const documents = operatorDocuments(config);
   return [
     // SessionDocumentAccessCheck: without it, permission to start a
     // session on the instance implicitly grants the default
@@ -140,12 +145,12 @@ export function operatorStatements(
     // With it, only documents listed here can be used.
     new iam.PolicyStatement({
       actions: ["ssm:StartSession"],
-      resources: [instanceArn, `${ssm}:document/${names.portForwardDocument}`],
+      resources: [instanceArn, documents.portForward.arn],
       conditions: { BoolIfExists: { "ssm:SessionDocumentAccessCheck": "true" } },
     }),
     new iam.PolicyStatement({
       actions: ["ssm:SendCommand"],
-      resources: [instanceArn, `${ssm}:document/${names.updateHostDocument}`],
+      resources: [instanceArn, documents.updateHost.arn],
     }),
     // AWS's documented end-user pattern: only sessions the caller started
     // (the session-id tag is the caller's aws:userid, for users and role sessions).

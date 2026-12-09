@@ -80,6 +80,20 @@ describe("emit-policies", () => {
     );
   });
 
+  it("emits the operator policy for AWS's documents as synthesized, with host.ssmDocuments false", () => {
+    const own = exampleConfig({ host: { ...config.host, ssmDocuments: false } });
+    const t = synth(own).templates.host.toJSON() as { Resources: Record<string, Resource> };
+    const [policy] = resources(t, "AWS::IAM::ManagedPolicy");
+    const document = emitPolicies(own, "i-0123456789abcdef0").operatorPolicy.policy;
+    expect(normalize(document, "")).toEqual(
+      normalize(policy?.Properties.PolicyDocument, "i-0123456789abcdef0"),
+    );
+    const text = JSON.stringify(document);
+    expect(text).toContain('"arn:aws:ssm:us-east-1::document/AWS-StartPortForwardingSession"');
+    expect(text).toContain('"arn:aws:ssm:us-east-1::document/AWS-RunShellScript"');
+    expect(text).not.toContain("document/sb-");
+  });
+
   it("scopes an existing environment's role to its existing buckets and log groups", () => {
     const text = JSON.stringify(emitPolicies(existingConfig()).instanceRole.policy);
     expect(text).toContain("arn:aws:s3:::REPLACE_ME-sb-artifacts/*");

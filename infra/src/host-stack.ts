@@ -15,8 +15,12 @@
  * - A dedicated gp3 EBS volume for the state dir, formatted XFS with
  *   reflinks by the bootstrap, so each sandbox's root filesystem copy is a
  *   reflink rather than a 1+ GB copy (PR 4 review). Retained on deletion.
- * - User data runs `assets/bootstrap.sh`; the `<name>-update-host` SSM
- *   document re-runs it to roll out a new control plane bundle or images.
+ * - User data is a fixed stub. `assets/bootstrap.sh` runs from the
+ *   `<name>-update-host` SSM document, which an association runs on
+ *   registration and on every change, and which operators re-run to roll
+ *   out a new control plane bundle or images. With `host.ssmDocuments:
+ *   false` (accounts that forbid SSM documents) it runs through AWS's
+ *   `AWS-RunShellScript` instead (`BootstrapCommand` output, `bootstrap.ts`).
  *
  * The instance role is least privilege, every statement scoped to this
  * deployment's resources (`policies.ts`, which also names the few places
@@ -25,8 +29,8 @@
  * In an existing environment (docs/aws.md) the host goes into an imported
  * VPC's subnet (`network.existing`), and its role or instance profile can be
  * one an IAM owner created out of band (`host.existingInstanceRoleArn`,
- * `host.existingInstanceProfileName`). The security group, the instance,
- * its state volume and the SSM documents are the same in every mode.
+ * `host.existingInstanceProfileName`). The security group, the instance
+ * and its state volume are the same in every mode.
  */
 import {
   Annotations,
@@ -45,6 +49,7 @@ import type { Construct } from "constructs";
 import {
   BOOTSTRAP_PATHS,
   BOOTSTRAP_SCRIPT,
+  bootstrapCommand,
   bootstrapEnv,
   RUN_BOOTSTRAP,
   renderEnv,
@@ -116,9 +121,10 @@ export class HostStack extends Stack {
 
     // Everything that changes over time (the script, pinned versions,
     // paths) lives in the update-host document, which the association below
-    // runs. User data stays a fixed stub: changing user data on a running
-    // instance makes CloudFormation stop and start it (killing every VM),
-    // and cloud-init would not re-run it anyway.
+    // runs (or, with `host.ssmDocuments: false`, in the files the
+    // `BootstrapCommand` fetches). User data stays a fixed stub: changing
+    // user data on a running instance makes CloudFormation stop and start
+    // it (killing every VM), and cloud-init would not re-run it anyway.
     const env = bootstrapEnv(config, stateVolume.volumeId);
     const userData = ec2.UserData.forLinux();
     userData.addCommands(
@@ -181,7 +187,19 @@ export class HostStack extends Stack {
       device: "/dev/sdf",
     });
 
-    this.ssmDocuments(config, env);
+    if (config.host.ssmDocuments) {
+      this.ssmDocuments(config, env);
+    } else {
+      new CfnOutput(this, "BootstrapCommand", {
+        description:
+          "Starts or updates the host through AWS-RunShellScript, after uploading pnpm emit-bootstrap's files (docs/aws.md).",
+        value: bootstrapCommand(config, this.instance.ref),
+      });
+      new CfnOutput(this, "StateVolumeId", {
+        description: "pnpm emit-bootstrap --state-volume-id",
+        value: stateVolume.volumeId,
+      });
+    }
     this.operatorPolicy(config);
 
     new CfnOutput(this, "HostInstanceId", { value: this.instance.ref });
