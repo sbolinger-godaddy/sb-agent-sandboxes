@@ -29,3 +29,30 @@ export function resourceNames(config: InfraConfig) {
 export function partition(region: string): string {
   return region.startsWith("cn-") ? "aws-cn" : region.startsWith("us-gov-") ? "aws-us-gov" : "aws";
 }
+
+/** AWS-owned SSM documents, used instead of the host's own with `host.ssmDocuments: false`. */
+export const AWS_DOCUMENTS = {
+  runShellScript: "AWS-RunShellScript",
+  portForward: "AWS-StartPortForwardingSession",
+} as const;
+
+/**
+ * The documents operators update the host and port-forward with: this
+ * deployment's own, or AWS's with `host.ssmDocuments: false`. An AWS-owned
+ * document's ARN has an empty account field.
+ */
+export function operatorDocuments(config: InfraConfig): {
+  updateHost: { name: string; arn: string };
+  portForward: { name: string; arn: string };
+} {
+  const names = resourceNames(config);
+  const own = config.host.ssmDocuments;
+  const arn = (name: string) =>
+    `arn:${partition(config.region)}:ssm:${config.region}:${own ? config.account : ""}:document/${name}`;
+  const updateHost = own ? names.updateHostDocument : AWS_DOCUMENTS.runShellScript;
+  const portForward = own ? names.portForwardDocument : AWS_DOCUMENTS.portForward;
+  return {
+    updateHost: { name: updateHost, arn: arn(updateHost) },
+    portForward: { name: portForward, arn: arn(portForward) },
+  };
+}

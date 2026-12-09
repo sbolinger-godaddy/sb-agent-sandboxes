@@ -38,6 +38,11 @@ describe("sandbox host", () => {
   });
 
   it("uses the configured .metal type and a dedicated encrypted gp3 state volume", () => {
+    // In the launch template (some account baselines require it there) and
+    // on the instance (they check it there too), from the same value.
+    host.hasResourceProperties("AWS::EC2::LaunchTemplate", {
+      LaunchTemplateData: { InstanceType: "c7i.metal-24xl" },
+    });
     host.hasResourceProperties("AWS::EC2::Instance", { InstanceType: "c7i.metal-24xl" });
     host.hasResourceProperties("AWS::EC2::Volume", {
       VolumeType: "gp3",
@@ -46,6 +51,21 @@ describe("sandbox host", () => {
       AvailabilityZone: "us-east-1a",
     });
     host.hasResource("AWS::EC2::Volume", { DeletionPolicy: "Retain" });
+  });
+
+  it("takes the AMI from the launch template only, resolved from the public parameter at launch", () => {
+    host.hasResourceProperties("AWS::EC2::LaunchTemplate", {
+      LaunchTemplateData: {
+        ImageId:
+          "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+      },
+    });
+    const [instance] = Object.values(host.findResources("AWS::EC2::Instance"));
+    expect(instance?.Properties.ImageId).toBeUndefined();
+    expect(instance?.Properties.LaunchTemplate).toEqual({
+      LaunchTemplateId: { Ref: "HostLaunchTemplate" },
+      Version: { "Fn::GetAtt": ["HostLaunchTemplate", "LatestVersionNumber"] },
+    });
   });
 
   it("keeps user data a fixed stub, so changing the bootstrap never stops the host", () => {

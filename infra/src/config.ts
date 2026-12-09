@@ -257,6 +257,17 @@ export const InfraConfigSchema = z
          * (C8i, M8i, R8i and others; see docs/aws.md). Not needed on `.metal`.
          */
         nestedVirtualization: z.boolean().default(false),
+        /**
+         * Create the host's own SSM documents (`<name>-update-host`, run by an
+         * association, and `<name>-api-port-forward`, pinned to the API
+         * port). `false`, for accounts that forbid `AWS::SSM::Document` and
+         * `AWS::SSM::Association`: the bootstrap is run through AWS's
+         * `AWS-RunShellScript` (the `BootstrapCommand` output) from files
+         * the deployer uploads (`pnpm emit-bootstrap`), and operators
+         * port-forward with `AWS-StartPortForwardingSession`, whose port IAM
+         * cannot pin (docs/aws.md).
+         */
+        ssmDocuments: z.boolean().default(true),
         /** SSM parameter naming the AMI; resolved once at launch, so later AMIs never replace the host. */
         amiParameter: z
           .string()
