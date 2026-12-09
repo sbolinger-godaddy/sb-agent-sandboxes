@@ -38,7 +38,7 @@ Two modes share the same code. **Greenfield** (the default, `example.json`) crea
 | `<name>-network` | VPC with private subnets in the configured AZs, plus the one small public subnet per AZ that NAT needs (nothing else ever goes in it, and it assigns no public IPs). One NAT gateway. An S3 gateway endpoint, and interface endpoints for SSM, SSM messages, EC2 messages, Secrets Manager, CloudWatch Logs and STS in the host's AZ. Flow logs on all traffic. |
 | `<name>-storage` | Artifact bucket (guest images, control plane bundle, host config; versioned), snapshot bucket (for offloaded paused sandboxes; see [below](#snapshots-and-the-snapshot-bucket)), an access-log bucket. Every bucket has SSE-S3, public access blocked, TLS only and lifecycle rules, and is retained on stack deletion. Log groups `/<name>/control-plane` and `/<name>/egress-audit` with the configured retention. |
 | `<name>-secrets` | One **empty** Secrets Manager secret per name in `secrets.names`, at `<prefix>/<NAME>`. You put the values. |
-| `<name>-host` | The instance, its XFS state volume, the least-privilege instance role, the operator policy, and two SSM documents: `<name>-api-port-forward` (the client path) and `<name>-update-host` (the bootstrap, run by an association on registration and on every change). |
+| `<name>-host` | The instance, its XFS state volume, the least-privilege instance role, the operator policy, and two SSM documents: `<name>-api-port-forward` (the client path) and `<name>-update-host` (the bootstrap, run by an association on registration and on every change). With `host.ssmDocuments: false` there are no documents and no association; see [Guard hooks and resource allow-lists](#guard-hooks-and-resource-allow-lists). |
 
 ### Network: one NAT, plus endpoints for AWS APIs
 
@@ -56,7 +56,7 @@ Endpoints are placed in the host's AZ only, since each costs about $7/month per 
 - **No public IP, no key pair, no inbound security group rule.** Outbound is HTTPS and HTTP only. Operators use SSM Session Manager.
 - **IMDSv2 required, hop limit 1.** A token request from anything a hop away (a VM, a container) never gets an answer. The Firecracker firewall already drops all forwarding, so this is a second layer.
 - **The state volume** is a separate gp3 EBS volume (size, IOPS and throughput from config), encrypted and **retained** when the stack is deleted. The bootstrap formats it **XFS with reflinks**, only if it is blank (it never reformats a volume holding sandboxes), and mounts it at `/srv/sb`. Each sandbox's root filesystem copy is then a reflink instead of a ~1.2 GB copy (PR 4 review).
-- **The bootstrap** (`infra/assets/bootstrap.sh`) is idempotent and lives in the `<name>-update-host` SSM document, not in user data. User data is a fixed stub: changing it would make CloudFormation stop and start the host, killing every VM, and cloud-init would not re-run it anyway. A State Manager association runs the document's latest version when the host first registers with SSM and again whenever a deploy changes it. A deploy that bumps a pinned version therefore rolls it out without restarting the instance (only `sb.service` restarts; VMs keep running). It installs nftables, iproute and the CloudWatch agent from the distro, and Node.js and Firecracker + jailer from upstream, each checked against the SHA-256 in `infra/src/versions.ts` (Firecracker's release `SHA256SUMS` too). It creates the `sbfc` uid/gid (64000) and the `sb-firecracker` cgroup, and pulls the guest images, checking each against `manifest.json`. It pulls the control plane bundle and config, then runs `sb serve` as the `sb` systemd service.
+- **The bootstrap** (`infra/assets/bootstrap.sh`) is idempotent and lives in the `<name>-update-host` SSM document, not in user data. User data is a fixed stub: changing it would make CloudFormation stop and start the host, killing every VM, and cloud-init would not re-run it anyway. A State Manager association runs the document's latest version when the host first registers with SSM and again whenever a deploy changes it. A deploy that bumps a pinned version therefore rolls it out without restarting the instance (only `sb.service` restarts; VMs keep running). It installs nftables, iproute and the CloudWatch agent from the distro, and Node.js and Firecracker + jailer from upstream, each checked against the SHA-256 in `infra/src/versions.ts` (Firecracker's release `SHA256SUMS` too). It creates the `sbfc` uid/gid (64000) and the `sb-firecracker` cgroup, and pulls the guest images, checking each against `manifest.json`. It pulls the control plane bundle and config, then runs `sb serve` as the `sb` systemd service. With `host.ssmDocuments: false` the same script and env run through AWS's `AWS-RunShellScript` instead, and nothing runs it on its own: you start it ([step 6](#6-start-or-update-the-host)).
 - **Logs.** The control plane's log goes to `/<name>/control-plane`. The egress audit log (`/srv/sb/state/egress/egress-audit.jsonl`) is shipped by the CloudWatch agent to `/<name>/egress-audit`, a group of its own with its own retention. Both files are rotated daily on the host.
 
 ### The instance role
@@ -107,7 +107,7 @@ pnpm cdk bootstrap aws://<account>/<region>      # once per account and region
 pnpm cdk deploy --all -c config=config/prod.local.json -c deploy=true
 ```
 
-The deploy prints `HostInstanceId` and `ArtifactBucket`. The association's first run of the bootstrap fails because the artifact bucket is still empty; step 6 runs it again.
+The deploy prints `HostInstanceId` and `ArtifactBucket`. The association's first run of the bootstrap fails because the artifact bucket is still empty; step 6 runs it again. (With `host.ssmDocuments: false` nothing runs it until step 6.)
 
 ### 3. Fill the secrets
 
@@ -161,6 +161,20 @@ instance=$(aws cloudformation describe-stacks --stack-name sb-host \
 aws ssm send-command --document-name sb-update-host --instance-ids "$instance"
 ```
 
+With `host.ssmDocuments: false` there is no `sb-update-host` document. Upload the bootstrap and its env, then run the `BootstrapCommand` output (an `aws ssm send-command` with `AWS-RunShellScript` that copies both files to the host and runs the script):
+
+```sh
+volume=$(aws cloudformation describe-stacks --stack-name sb-host \
+  --query "Stacks[0].Outputs[?OutputKey=='StateVolumeId'].OutputValue" --output text)
+(cd infra && pnpm emit-bootstrap -c config=config/prod.local.json --out /tmp/sb-bootstrap --state-volume-id "$volume")
+aws s3 cp /tmp/sb-bootstrap/bootstrap.sh "s3://$bucket/config/bootstrap.sh"
+aws s3 cp /tmp/sb-bootstrap/bootstrap.env "s3://$bucket/config/bootstrap.env"
+eval "$(aws cloudformation describe-stacks --stack-name sb-host \
+  --query "Stacks[0].Outputs[?OutputKey=='BootstrapCommand'].OutputValue" --output text)"
+```
+
+Run `emit-bootstrap` and upload again after a CDK deploy that changes the script or pinned versions (nothing rolls them out on its own in this mode), and whenever the state volume is replaced.
+
 This runs the bootstrap: it formats and mounts the state volume (first time only), installs pinned software, verifies and installs the images, and (re)starts `sb.service`. Use the same command to roll out a new bundle, new images or a new config (a CDK deploy that changes the script or pinned versions runs it on its own). The bootstrap log is `/var/log/sb-bootstrap.log` on the host, and the control plane's log streams to `/<name>/control-plane`.
 
 ### 7. Start a session through the SSM port-forward
@@ -178,9 +192,16 @@ sb send 1 "clone your-org/repo and run its tests"
 sb ls
 ```
 
-The port-forward document has a fixed target port, so it cannot reach anything on the host except the API. SSM authorizes the session (the operator policy), and the API independently authorizes every request (`SigV4Authenticator`, [auth.md](auth.md)). Each needs your AWS principal, and sessions belong to you: your assumed-role session, not the whole role.
+With `host.ssmDocuments: false` there is no `sb-api-port-forward` document. Use AWS's instead, with the port given on the command line:
 
-**Shell access is not granted.** The operator policy allows `StartSession` only with the port-forward document, under the condition `ssm:SessionDocumentAccessCheck`. Without that condition, permission to start a session on the instance implicitly grants AWS's default shell document, which here is a root shell on the host with access to every conversation and the instance role. Give shell access (`ssm:StartSession` on `document/SSM-SessionManagerRunShell` and the instance) only to principals who should be host administrators.
+```sh
+aws ssm start-session --target "$instance" --document-name AWS-StartPortForwardingSession \
+  --parameters portNumber=7878,localPortNumber=7878
+```
+
+The port-forward document has a fixed target port, so it cannot reach anything on the host except the API. **AWS's document does not:** IAM cannot pin its `portNumber`, so an operator can forward to any port listening on the host (it stays on the host: forwarding to other hosts takes `AWS-StartPortForwardingSessionToRemoteHost`, which the policy does not grant). SSM authorizes the session (the operator policy), and the API independently authorizes every request (`SigV4Authenticator`, [auth.md](auth.md)). Each needs your AWS principal, and sessions belong to you: your assumed-role session, not the whole role.
+
+**Shell access is not granted.** The operator policy allows `StartSession` only with the port-forward document, under the condition `ssm:SessionDocumentAccessCheck`. Without that condition, permission to start a session on the instance implicitly grants AWS's default shell document, which here is a root shell on the host with access to every conversation and the instance role. Give shell access (`ssm:StartSession` on `document/SSM-SessionManagerRunShell` and the instance) only to principals who should be host administrators. With `host.ssmDocuments: false` the operator policy's `ssm:SendCommand` is on `AWS-RunShellScript`, which runs **any** command as root, so it is host administration in another form. Keep that statement for whoever updates the host, and give other operators only the `StartSession` and own-session statements.
 
 ## Deploying into an existing VPC and account baseline
 
@@ -197,12 +218,13 @@ Start from `infra/config/example.existing.json`. Each switch is independent, so 
 | `host.existingInstanceProfileName` | That instance profile is used as is. The host stack then creates **no IAM resource**. Set this or `existingInstanceRoleArn`, not both. | |
 | `iam.namePrefix: "team-custom-"` | Names the IAM resources the app creates `<prefix><name>-host` (role and instance profile) and `<prefix><name>-operator` (policy), for accounts whose deployer may only create or pass roles matching a pattern. Unset: CloudFormation generates the names. | |
 | `access.createOperatorPolicy: false` | The operator policy is not created or attached. The host stack outputs it as `OperatorPolicyDocument` for the IAM owner. | |
+| `host.ssmDocuments: false` | The host stack creates no SSM document or association. The bootstrap runs through AWS's `AWS-RunShellScript` (the `BootstrapCommand` output, [step 6](#6-start-or-update-the-host)) and operators port-forward with `AWS-StartPortForwardingSession` ([step 7](#7-start-a-session-through-the-ssm-port-forward)), which does not pin the port. | |
 | `secrets.create: false` | No secrets are created; `<prefix>/<NAME>` must exist already. `secrets.names` must then be empty. The host can read `<prefix>/*` either way. | `<name>-secrets` |
 | `cdk.synthesizer: "legacy"` | `cdk deploy` uses your own credentials and needs **no `cdk bootstrap`**: no bootstrap roles, no staging bucket. It is refused without `network.existing`, because the network stack has a file asset (a Lambda for the default security group). `"cli-credentials"` also uses your credentials, but needs the bootstrap's staging bucket. | |
 
 **Why each subnet names its AZ.** Synth makes no AWS lookup, so it stays deterministic and CI needs no credentials. The state volume, though, must be created in the host's AZ. So every subnet entry carries its zone: `aws ec2 describe-subnets --subnet-ids … --query 'Subnets[].[SubnetId,AvailabilityZone]'`. The config refuses a zone outside `region`.
 
-**What stays the same.** The host stack still creates its own security group (no inbound rule, outbound 80/443 only), the instance with IMDSv2 and hop limit 1, the encrypted gp3 state volume that the bootstrap formats XFS with reflinks, both SSM documents and the association. The instance role's permissions are the same statements, scoped to whatever bucket and log group names the config gives.
+**What stays the same.** The host stack still creates its own security group (no inbound rule, outbound 80/443 only), the instance with IMDSv2 and hop limit 1, the encrypted gp3 state volume that the bootstrap formats XFS with reflinks, and (unless `host.ssmDocuments: false`) both SSM documents and the association. The instance role's permissions are the same statements, scoped to whatever bucket and log group names the config gives.
 
 **What the VPC must provide.** Private subnets with a route to a NAT gateway (or other internet egress), and DNS resolution. The bootstrap needs no VPC endpoint: it calls S3, SSM, CloudWatch Logs and Secrets Manager on their regional public endpoints, which go through the NAT when no endpoint exists. It also downloads Node.js and Firecracker. Two cases need attention:
 
@@ -239,6 +261,8 @@ Without `--out` it prints everything as one JSON object on stdout. Fill in the b
 5. **`iam:PassRole` on exactly this role**, for the deployer. EC2 requires it to launch an instance with any instance profile, whether or not the stack made the profile, and `AddRoleToInstanceProfile` requires it too. Scope it to the role's ARN. An account that refuses even that cannot launch an instance with a role at all.
 6. **The operator policy**, after the host stack is deployed. The policy names the instance, so it can only be written once the instance exists. Take the `HostInstanceId` output, run `emit-policies … --instance-id <id>`, create `operator.policy.json` as a managed policy and attach it to each principal in `operator.attach-to.json`. The `OperatorPolicyDocument` stack output is the same document, with the id already filled in. Do this again whenever the instance is replaced. It does **not** grant shell access; see [step 7](#7-start-a-session-through-the-ssm-port-forward).
 
+   **Operators who sign in through IAM Identity Center** use a role the account's SSO service owns (`AWSReservedSSO_<set>_<id>`). Its permissions come from the permission set, and a customer-managed policy usually cannot be attached to it. If the permission set already grants `ssm:StartSession` and `ssm:SendCommand` on the host (a power-user set typically does), the operator policy adds nothing and `access.createOperatorPolicy: false` is the right setting: skip this step. Keep the principals in `access.operatorPrincipals` all the same, because the control plane's SigV4 allowlist is what admits them to the API (step 5). Such a permission set rarely has the `SessionDocumentAccessCheck` condition, so its holders can usually open a shell on the host as well.
+
 If the IAM owner later changes the config (bucket names, `llm.*` ARNs, the secret prefix), run `emit-policies` again and update the role's inline policy.
 
 ### What the deployer's role needs
@@ -247,7 +271,7 @@ Roughly, scoped to the `<name>-*` stacks and resources where your account's poli
 
 - **CloudFormation:** `cloudformation:*` on the `<name>-*` stacks (create, update and delete stacks, change sets, describe, get the template).
 - **EC2:** `RunInstances`, `TerminateInstances`, `StopInstances` and `StartInstances`, `ModifyInstanceAttribute` (termination protection), `CreateLaunchTemplate`, `CreateLaunchTemplateVersion`, `DeleteLaunchTemplate`, `CreateVolume`, `AttachVolume`, `DetachVolume`, `CreateSecurityGroup`, `DeleteSecurityGroup`, `AuthorizeSecurityGroupEgress`, `RevokeSecurityGroupEgress`, `CreateTags`, `Describe*`.
-- **SSM:** `GetParameters` (the public AMI parameter); `CreateDocument`, `UpdateDocument`, `UpdateDocumentDefaultVersion`, `DeleteDocument`, `DescribeDocument`, `AddTagsToResource`; `CreateAssociation`, `UpdateAssociation`, `DeleteAssociation`, `DescribeAssociation`; `SendCommand` (step 6).
+- **SSM:** `GetParameters` (the public AMI parameter); `CreateDocument`, `UpdateDocument`, `UpdateDocumentDefaultVersion`, `DeleteDocument`, `DescribeDocument`, `AddTagsToResource`; `CreateAssociation`, `UpdateAssociation`, `DeleteAssociation`, `DescribeAssociation`; `SendCommand` (step 6). With `host.ssmDocuments: false`, only `GetParameters` and `SendCommand` (on `AWS-RunShellScript` and the instance).
 - **IAM:** `iam:PassRole` on the host role only (step 5 above). With `existingInstanceRoleArn` also `CreateInstanceProfile`, `DeleteInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile` and `GetInstanceProfile`. With `existingInstanceProfileName`, nothing more.
 - **Logs:** `CreateLogGroup`, `PutRetentionPolicy`, `DeleteLogGroup` and `TagResource`, unless you set `logs.existing`.
 - **Secrets Manager:** `CreateSecret`, `TagResource`, `DescribeSecret` and `DeleteSecret`, only if `secrets.create` is true. `PutSecretValue` on `<prefix>/*`, if you fill the values yourself (step 3).
@@ -258,6 +282,32 @@ With `cdk.synthesizer: "legacy"` the CLI sends each template inline (under Cloud
 ```sh
 pnpm cdk deploy --all -c config=config/prod.local.json -c deploy=true
 ```
+
+### Guard hooks and resource allow-lists
+
+Some accounts run a CloudFormation **guard hook**: [cfn-guard](https://github.com/aws-cloudformation/cloudformation-guard) rules evaluated against every resource of every stack, which fail the deploy (in FAIL mode) before anything is created. The rules are the account owner's, but a few shapes are common, and each has a setting here:
+
+| Rule shape | What fails | What handles it |
+|---|---|---|
+| A launch template must set `LaunchTemplateData.ImageId` and `LaunchTemplateData.InstanceType` | A launch template used only for metadata or CPU options | Nothing to set: the host's launch template always carries the AMI and the instance type. The instance type is also on the instance, because rules check it there too. |
+| A managed policy's `Roles` must match the account's role-name pattern | The operator policy attached to an Identity Center role (`AWSReservedSSO_*`) or any role outside the pattern | `access.createOperatorPolicy: false`. For Identity Center operators whose permission set already grants `ssm:StartSession` and `ssm:SendCommand`, the policy is unnecessary; see [the operator policy](#out-of-band-what-the-iam-owner-creates). |
+| IAM role, instance profile and policy names must match a prefix | Generated names such as `sb-host-HostRole1A2B3C` | `iam.namePrefix` |
+| Only an explicit list of resource types may be created | `AWS::SSM::Document` and `AWS::SSM::Association`, when the list allows only `AWS::SSM::Parameter` | `host.ssmDocuments: false` |
+
+If the account owner can give you the rules (the hook's configuration names where they live, often a zip in S3) and the hook's input parameters, check a template offline before deploying. A failed deploy costs a few minutes and a rollback; this takes seconds:
+
+```sh
+cd infra && pnpm exec cdk synth --quiet -c config=config/prod.local.json -c deploy=true
+# A hook sees a Ref to a role of the same stack as the role's name; the template holds the Ref.
+jq '([.Resources | to_entries[] | select(.value.Type == "AWS::IAM::Role" and .value.Properties.RoleName)
+      | {key, value: .value.Properties.RoleName}] | from_entries) as $roles
+    | walk(if type == "object" and keys == ["Ref"] and $roles[.Ref] then $roles[.Ref] else . end)' \
+  cdk.out/sb-host.template.json > /tmp/sb-host.resolved.json
+cfn-guard validate --rules <rules-dir> --input-params <inputs.json> \
+  --data /tmp/sb-host.resolved.json --show-summary fail --output-format single-line-summary
+```
+
+The `jq` step matters for rules that match role names (on an instance profile's or a policy's `Roles`): without it they fail offline where the hook would pass them. It resolves only roles with a fixed name, which is what `iam.namePrefix` gives them; a generated name is not known until deploy.
 
 **Not built:** an `sb host status|start|stop` command around `aws ec2 describe-instances` / `start-instances` / `stop-instances` (see [Cost](#cost)).
 
@@ -326,13 +376,15 @@ aws secretsmanager delete-secret --secret-id sb/GITHUB_TOKEN --recovery-window-i
 
 ## How CI checks this without an AWS account
 
-No job has AWS credentials. The `infra` job runs once per example config (`config/example.json` and `config/example.existing.json`). Each run does `cdk synth`, checks that `-c deploy=true` refuses those placeholders, checks that no 12-digit number other than the documentation account appears in a template, and runs `emit-policies`. `pnpm test` (in `check` and in `infra`) covers:
+No job has AWS credentials. The `infra` job runs once per example config (`config/example.json` and `config/example.existing.json`). Each run does `cdk synth`, checks that `-c deploy=true` refuses those placeholders, checks that no 12-digit number other than the documentation account appears in a template, and runs `emit-policies` and `emit-bootstrap`. `pnpm test` (in `check` and in `infra`) covers:
 
 - a snapshot of each stack's template, in both modes;
 - cdk-nag's AwsSolutions pack with no unacknowledged finding, in both modes;
 - a leak scan of every template and of the emitted policies (account ids, ARNs with a real account, real VPC, subnet and instance ids, the custom gitleaks rules, credential shapes, no secret value);
 - the existing-environment mode creating no VPC, subnet, NAT, endpoint, flow log, bucket, IAM role or policy, or Lambda;
-- `emit-policies` printing exactly the trust, permissions and operator policies the greenfield template holds;
+- `emit-policies` printing exactly the trust, permissions and operator policies the greenfield template holds, with either kind of SSM document;
+- `emit-bootstrap` writing exactly the script and env the greenfield update-host document embeds, and `BootstrapCommand` installing them the way the document does;
+- the existing-environment example creating no `AWS::SSM::*` resource (`host.ssmDocuments: false`);
 - the host's security properties (IMDSv2 and hop limit, no inbound path, XFS and the systemd service in user data);
 - the instance role (no action wildcards, no `iam:`, `*` only for `ListSecrets`, secrets only under the prefix);
 - config validation, including contradictory combinations (for example `network.existing` with `cidr`, or the same bucket for artifacts and snapshots) and placeholder ids.
