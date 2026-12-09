@@ -143,8 +143,16 @@ export class HostStack extends Stack {
       "# sb sandbox host: configured by the update-host SSM document (see docs/aws.md).",
       "systemctl enable --now amazon-ssm-agent",
     );
+    // The AMI and instance type are in the launch template, where some
+    // account baselines require them. The AMI is there only. The instance
+    // type is on the instance too, from the same value, because baselines
+    // check it there as well; EC2 takes the instance's when both are set.
     const launchTemplate = new ec2.CfnLaunchTemplate(this, "HostLaunchTemplate", {
       launchTemplateData: {
+        imageId: ec2.MachineImage.resolveSsmParameterAtLaunch(config.host.amiParameter).getImage(
+          this,
+        ).imageId,
+        instanceType: config.host.instanceType,
         metadataOptions: {
           httpTokens: "required",
           httpPutResponseHopLimit: 1,
@@ -158,8 +166,6 @@ export class HostStack extends Stack {
     });
 
     this.instance = new ec2.CfnInstance(this, "Host", {
-      imageId: ec2.MachineImage.resolveSsmParameterAtLaunch(config.host.amiParameter).getImage(this)
-        .imageId,
       instanceType: config.host.instanceType,
       iamInstanceProfile: profileName,
       subnetId,

@@ -41,7 +41,6 @@ exports[`stack snapshots > host matches its snapshot 1`] = `
         "IamInstanceProfile": {
           "Ref": "HostProfile",
         },
-        "ImageId": "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
         "InstanceType": "c7i.metal-24xl",
         "LaunchTemplate": {
           "LaunchTemplateId": {
@@ -95,6 +94,8 @@ systemctl enable --now amazon-ssm-agent",
     "HostLaunchTemplate": {
       "Properties": {
         "LaunchTemplateData": {
+          "ImageId": "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+          "InstanceType": "c7i.metal-24xl",
           "MetadataOptions": {
             "HttpEndpoint": "enabled",
             "HttpPutResponseHopLimit": 1,
@@ -2389,7 +2390,6 @@ exports[`stack snapshots, existing environment > host matches its snapshot 1`] =
         "IamInstanceProfile": {
           "Ref": "HostProfile",
         },
-        "ImageId": "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
         "InstanceType": "c8i.2xlarge",
         "LaunchTemplate": {
           "LaunchTemplateId": {
@@ -2444,6 +2444,8 @@ systemctl enable --now amazon-ssm-agent",
           "CpuOptions": {
             "NestedVirtualization": "enabled",
           },
+          "ImageId": "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+          "InstanceType": "c8i.2xlarge",
           "MetadataOptions": {
             "HttpEndpoint": "enabled",
             "HttpPutResponseHopLimit": 1,
