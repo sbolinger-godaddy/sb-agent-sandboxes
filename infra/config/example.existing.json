@@ -19,6 +19,7 @@
     "stateVolumeIops": 3000,
     "stateVolumeThroughputMbps": 125,
     "sandboxUid": 64000,
+    "ssmDocuments": false,
     "existingInstanceRoleArn": "arn:aws:iam::123456789012:role/REPLACE_ME-sb-host"
   },
   "secrets": {

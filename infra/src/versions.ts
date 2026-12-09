@@ -36,4 +36,7 @@ export const ARTIFACT_KEYS = {
   imagesPrefix: "images/",
   manifest: "images/manifest.json",
   hostConfig: "config/sb.config.json",
+  /** With `host.ssmDocuments: false`: the bootstrap and its env (`pnpm emit-bootstrap`). */
+  bootstrapScript: "config/bootstrap.sh",
+  bootstrapEnv: "config/bootstrap.env",
 } as const;

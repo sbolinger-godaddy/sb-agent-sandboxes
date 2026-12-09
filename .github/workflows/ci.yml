@@ -144,6 +144,9 @@ jobs:
       - name: emit-policies runs on the config
         working-directory: infra
         run: pnpm emit-policies -c "config=${{ matrix.config }}" --out "$RUNNER_TEMP/policies"
+      - name: emit-bootstrap runs on the config
+        working-directory: infra
+        run: pnpm emit-bootstrap -c "config=${{ matrix.config }}" --out "$RUNNER_TEMP/bootstrap"
       - run: pnpm --filter @sb-agent-sandboxes/infra test
 
   gitleaks:

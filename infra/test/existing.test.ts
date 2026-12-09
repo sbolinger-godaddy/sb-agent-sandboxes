@@ -6,6 +6,7 @@
  */
 import { Match } from "aws-cdk-lib/assertions";
 import { describe, expect, it } from "vitest";
+import { bootstrapCommand, bootstrapEnv, renderEnv } from "../src/bootstrap.js";
 import { existingConfig, existingRaw, synthAny } from "./synth.js";
 
 /** Resource types a deployer in a locked-down account typically may not create. */
@@ -95,21 +96,65 @@ describe("existing environment", () => {
     expect(instance?.Properties.KeyName).toBeUndefined();
   });
 
-  it("points the bootstrap and SSM documents at the existing buckets and log groups", () => {
-    const documents = JSON.stringify(host.findResources("AWS::SSM::Document"));
-    expect(documents).toContain("SB_ARTIFACT_BUCKET=REPLACE_ME-sb-artifacts");
-    expect(documents).toContain("SB_LOG_GROUP=/REPLACE_ME/sb/control-plane");
-    expect(documents).toContain("SB_AUDIT_LOG_GROUP=/REPLACE_ME/sb/egress-audit");
-    expect(documents).toContain("mkfs.xfs -m reflink=1");
-    host.resourceCountIs("AWS::SSM::Document", 2);
-    host.resourceCountIs("AWS::SSM::Association", 1);
+  it("creates no SSM document or association with host.ssmDocuments false", () => {
+    expect(existingConfig().host.ssmDocuments).toBe(false);
+    expect(types(templates).filter((type) => type.startsWith("AWS::SSM::"))).toEqual([]);
+  });
+
+  it("outputs the AWS-RunShellScript command that fetches and runs the bootstrap", () => {
+    const [output] = Object.values(host.findOutputs("BootstrapCommand")) as {
+      Value: { "Fn::Join": [string, unknown[]] };
+    }[];
+    // A literal, except the instance id.
+    const parts = output?.Value["Fn::Join"][1] ?? [];
+    expect(parts.filter((p) => typeof p !== "string")).toEqual([{ Ref: "Host" }]);
+    const text = parts.map((p) => (typeof p === "string" ? p : "i-0123456789abcdef0")).join("");
+    expect(text).toBe(bootstrapCommand(existingConfig(), "i-0123456789abcdef0"));
+    expect(text).toMatch(
+      /^aws ssm send-command --region us-west-2 --document-name AWS-RunShellScript /,
+    );
+    for (const key of ["config/bootstrap.env", "config/bootstrap.sh"]) {
+      expect(text).toContain(`s3://REPLACE_ME-sb-artifacts/${key}`);
+    }
+    // The same paths, modes and launch line as the update-host document.
+    expect(text).toContain("install -d -m 0700 /etc/sb /opt/sb");
+    expect(text).toContain("chmod 0700 /opt/sb/bootstrap.sh");
+    expect(text).toContain(
+      "set -a; . /etc/sb/bootstrap.env; set +a; exec /opt/sb/bootstrap.sh\"]'",
+    );
+    host.hasOutput("StateVolumeId", { Value: { Ref: Match.stringLikeRegexp("^StateVolume") } });
     host.hasOutput("ArtifactBucket", { Value: "REPLACE_ME-sb-artifacts" });
   });
 
-  it("outputs the operator policy instead of creating it", () => {
+  it("points the bootstrap at the existing buckets and log groups", () => {
+    const env = renderEnv(bootstrapEnv(existingConfig(), "vol-0123456789abcdef0"));
+    expect(env).toContain("SB_ARTIFACT_BUCKET=REPLACE_ME-sb-artifacts");
+    expect(env).toContain("SB_LOG_GROUP=/REPLACE_ME/sb/control-plane");
+    expect(env).toContain("SB_AUDIT_LOG_GROUP=/REPLACE_ME/sb/egress-audit");
+    expect(env).toContain("SB_REGION=us-west-2");
+  });
+
+  it("creates the SSM documents and the association with host.ssmDocuments true", () => {
+    const t = synthAny(
+      existingConfig({ host: { ...(existingRaw().host as object), ssmDocuments: true } }),
+    ).templates.host;
+    const documents = JSON.stringify(t.findResources("AWS::SSM::Document"));
+    expect(documents).toContain("SB_ARTIFACT_BUCKET=REPLACE_ME-sb-artifacts");
+    expect(documents).toContain("mkfs.xfs -m reflink=1");
+    t.resourceCountIs("AWS::SSM::Document", 2);
+    t.resourceCountIs("AWS::SSM::Association", 1);
+    expect(t.findOutputs("BootstrapCommand")).toEqual({});
+  });
+
+  it("outputs the operator policy, for AWS's documents, instead of creating it", () => {
     const output = host.findOutputs("OperatorPolicyDocument");
     expect(Object.keys(output)).toHaveLength(1);
-    expect(JSON.stringify(output)).toContain("ssm:SessionDocumentAccessCheck");
+    const text = JSON.stringify(output);
+    expect(text).toContain("ssm:SessionDocumentAccessCheck");
+    // AWS-owned documents have no account in their ARN.
+    expect(text).toContain("arn:aws:ssm:us-west-2::document/AWS-StartPortForwardingSession");
+    expect(text).toContain("arn:aws:ssm:us-west-2::document/AWS-RunShellScript");
+    expect(text).not.toContain("document/sb-");
   });
 
   it("creates the log groups when only the buckets exist", () => {

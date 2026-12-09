@@ -1,12 +1,13 @@
 /**
  * Public shape, private values: nothing synthesized from either example
- * config (nor what `emit-policies` prints) may name a real account or
+ * config (nor what `emit-policies` and `emit-bootstrap` print) may name a real account or
  * resource, or match a gitleaks rule. The only account id
  * allowed is the documentation placeholder; the patterns are the custom
  * rules from `.gitleaks.toml` (CI also runs gitleaks itself on every commit).
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { emitBootstrap } from "../src/bootstrap.js";
 import { PLACEHOLDER_ACCOUNT } from "../src/config.js";
 import { emitPolicies } from "../src/policies.js";
 import { exampleConfig, existingConfig, synthAny } from "./synth.js";
@@ -37,10 +38,12 @@ describe.each([
   ["existing environment", existingConfig],
 ])("synthesized templates (%s)", (_, config) => {
   const { templates } = synthAny(config());
-  // The templates, plus what emit-policies prints for an IAM owner.
+  // The templates, plus what emit-policies prints for an IAM owner and
+  // the bootstrap env emit-bootstrap writes.
   const text = JSON.stringify([
     ...Object.values(templates).map((t) => t.toJSON()),
     emitPolicies(config()),
+    emitBootstrap(config())["bootstrap.env"],
   ]);
 
   it("contain no 12-digit number except the placeholder account", () => {

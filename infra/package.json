@@ -11,6 +11,7 @@
     "synth": "cdk synth --quiet -c config=config/example.json",
     "synth:existing": "cdk synth --quiet -c config=config/example.existing.json",
     "emit-policies": "tsx bin/emit-policies.ts",
+    "emit-bootstrap": "tsx bin/emit-bootstrap.ts",
     "cdk": "cdk"
   },
   "dependencies": {

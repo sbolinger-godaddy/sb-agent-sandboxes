@@ -8,7 +8,9 @@ describe("infra config", () => {
   });
 
   it("parses the example for a placeholder synth", () => {
-    expect(parseInfraConfig(exampleRaw(), { deploy: false }).name).toBe("sb");
+    const config = parseInfraConfig(exampleRaw(), { deploy: false });
+    expect(config.name).toBe("sb");
+    expect(config.host.ssmDocuments).toBe(true);
   });
 
   it("refuses placeholders in a real deploy and names them", () => {
