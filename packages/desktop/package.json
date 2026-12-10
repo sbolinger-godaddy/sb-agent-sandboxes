@@ -1,0 +1,32 @@
+{
+  "name": "@sb-agent-sandboxes/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop app for operators: connects through an SSM port-forward and signs every request with SigV4.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "pnpm --filter '@sb-agent-sandboxes/desktop^...' build && electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sb-agent-sandboxes/client": "workspace:*"
+  },
+  "devDependencies": {
+    "@sb-agent-sandboxes/control-plane": "workspace:*",
+    "@sb-agent-sandboxes/core": "workspace:*",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.7.0",
+    "electron-vite": "6.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.1",
+    "@smithy/types": "^4.21.0"
+  }
+}
