@@ -10,6 +10,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./client": {
+      "@sb-agent-sandboxes/source": "./src/client.ts",
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
     "./testing": {
       "@sb-agent-sandboxes/source": "./src/testing/index.ts"
     }

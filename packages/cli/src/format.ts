@@ -1,16 +1,13 @@
-import type { SessionEvent } from "@sb-agent-sandboxes/control-plane";
+import { type SessionEvent, sanitize } from "@sb-agent-sandboxes/client";
+
+export { sanitize };
 
 /**
  * Terminal rendering of one event. Text from the agent and the sandbox is
- * untrusted: control characters other than newline and tab are stripped so
- * output cannot drive the operator's terminal (escape sequences, title
- * changes, cursor movement).
+ * untrusted: `sanitize` strips control characters other than newline and
+ * tab so output cannot drive the operator's terminal (escape sequences,
+ * title changes, cursor movement).
  */
-export function sanitize(text: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
-  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
-}
-
 const MAX_ARGS = 200;
 
 export function formatEvent(event: SessionEvent): string | undefined {

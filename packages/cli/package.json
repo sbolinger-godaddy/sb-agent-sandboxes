@@ -24,10 +24,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aws-sdk/credential-providers": "^3.1186.0",
-    "@sb-agent-sandboxes/control-plane": "workspace:*",
-    "@smithy/types": "^4.21.0",
-    "ws": "^8.18.0"
+    "@sb-agent-sandboxes/client": "workspace:*",
+    "@sb-agent-sandboxes/control-plane": "workspace:*"
   },
   "devDependencies": {
     "@earendil-works/chord": "~1.8.0",

@@ -192,6 +192,8 @@ sb send 1 "clone your-org/repo and run its tests"
 sb ls
 ```
 
+Or use the [desktop app](desktop.md): it starts this port-forward itself (on a free local port), signs every request the same way, and shows sessions, streamed output and questions. Give it the profile, region and instance id, and the SSM document `sb-api-port-forward` (or AWS's, below).
+
 With `host.ssmDocuments: false` there is no `sb-api-port-forward` document. Use AWS's instead, with the port given on the command line:
 
 ```sh

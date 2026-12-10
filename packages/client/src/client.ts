@@ -3,10 +3,11 @@
  * credentials (`ClientAuth`) and sends them only to the configured loopback
  * URL: the API is reached directly on the host, or through an SSM
  * port-forward that listens on the operator's loopback (docs/aws.md).
+ * Used by `sb` and by the desktop app's main process.
  */
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import type { SessionEvent, SessionSummary } from "@sb-agent-sandboxes/control-plane";
+import type { SessionEvent, SessionSummary } from "@sb-agent-sandboxes/control-plane/client";
 import WebSocket from "ws";
 import { type ClientAuth, tokenAuth } from "./auth.js";
 
@@ -29,6 +30,11 @@ export interface Subscription {
   close(): void;
 }
 
+export interface ApiClientOptions {
+  /** Fail a request with no response after this long. Default: no limit. */
+  timeoutMs?: number;
+}
+
 export class ApiClient {
   private readonly auth: ClientAuth;
 
@@ -36,6 +42,7 @@ export class ApiClient {
   constructor(
     private readonly baseUrl: string,
     auth: ClientAuth | string,
+    private readonly options: ApiClientOptions = {},
   ) {
     const url = new URL(baseUrl);
     if (!["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)) {
@@ -91,7 +98,15 @@ export class ApiClient {
         );
       },
     });
-    ws.on("message", (data) => onEvent(JSON.parse(String(data)) as SessionEvent));
+    ws.on("message", (data) => {
+      let event: SessionEvent;
+      try {
+        event = JSON.parse(String(data)) as SessionEvent;
+      } catch {
+        return; // The server sends only JSON; a malformed frame is dropped, not thrown.
+      }
+      onEvent(event);
+    });
     const opened = new Promise<void>((resolve, reject) => {
       ws.once("open", () => resolve());
       ws.once("unexpected-response", (_req, res) =>
@@ -146,6 +161,11 @@ export class ApiClient {
           },
         );
         req.on("error", reject);
+        if (this.options.timeoutMs !== undefined) {
+          req.setTimeout(this.options.timeoutMs, () =>
+            req.destroy(new Error(`no response from the API within ${this.options.timeoutMs} ms`)),
+          );
+        }
         req.end(payload);
       },
     );

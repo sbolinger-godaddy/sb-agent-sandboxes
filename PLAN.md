@@ -157,7 +157,7 @@ Up to **10 concurrent sandboxes**, each sized for Docker + headless Chromium (~4
 - [ ] Agent clones a private GitHub repo without the token ever being present inside the VM (verified by inspecting env, filesystem, and process memory from a shell in the VM).
 - [ ] Agent edits code, runs unit tests, builds and runs a Docker container inside the sandbox, runs an end-to-end test that drives a headless browser against a dev server in the sandbox, and the results stream to the app.
 - [ ] Agent pushes a branch and opens a PR to an allowed repo; an attempt to push to a non-allowed repo is blocked and logged.
-- [ ] Agent can ask the operator a question; the session waits; the operator answers from the app; the agent continues.
+- [x] Agent can ask the operator a question; the session waits; the operator answers from the app; the agent continues.
 
 **Security**
 - [ ] From a shell in the sandbox: no secret plaintext discoverable; `curl` to a non-allowlisted host fails; `curl` to the metadata endpoint fails; no inbound connection to the VM is possible from the host network or internet.

@@ -215,7 +215,7 @@ A subscription streams events from the moment it opens. History is not replayed.
 | `done` | | The run answered; the session is idle. |
 | `error` | `reason, message?` | The run ended without an answer (Pi Durable's run failure reason). |
 
-Every event carries `sessionId`. Tool output and file contents are sandbox-controlled text: render them as plain text (`sb` strips terminal control characters).
+Every event carries `sessionId`. Tool output and file contents are sandbox-controlled text: render them as plain text (`sb` strips terminal control characters). `transcriptReducer` in `packages/client` folds events into a transcript model; the [desktop app](desktop.md) keeps one per session because history is not replayed.
 
 ### Questions
 

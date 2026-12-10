@@ -5,6 +5,7 @@
     "includes": [
       "**",
       "!**/dist",
+      "!packages/desktop/out",
       "!**/node_modules",
       "!**/cdk.out",
       "!**/__snapshots__",

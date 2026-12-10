@@ -27,6 +27,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { ApiClient, ApiError, mtlsAuth, sigv4Auth } from "@sb-agent-sandboxes/client";
 import {
   loadConfig,
   type ResolvedConfig,
@@ -34,8 +35,6 @@ import {
   startControlPlane,
   tokenPathFor,
 } from "@sb-agent-sandboxes/control-plane";
-import { mtlsAuth, sigv4Auth } from "./auth.js";
-import { ApiClient, ApiError } from "./client.js";
 import { formatEvent } from "./format.js";
 
 export interface Io {
