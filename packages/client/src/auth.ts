@@ -26,6 +26,8 @@ export function tokenAuth(token: string): ClientAuth {
 
 export interface SigV4ClientOptions {
   region: string;
+  /** Named profile from the AWS config; default `AWS_PROFILE` or `default`. */
+  profile?: string;
   audience?: string;
   stsEndpoint?: string;
   /** Default: the AWS SDK's Node credential chain. */
@@ -33,7 +35,9 @@ export interface SigV4ClientOptions {
 }
 
 export function sigv4Auth(options: SigV4ClientOptions): ClientAuth {
-  const credentials = options.credentials ?? fromNodeProviderChain();
+  const credentials =
+    options.credentials ??
+    fromNodeProviderChain(options.profile ? { profile: options.profile } : {});
   return {
     authorization: (method, path) =>
       sigv4AuthorizationHeader(method, path, {
