@@ -9,13 +9,15 @@ export function sessionState(s: SessionSummary): "archived" | "needs input" | "b
 }
 
 export function SessionsScreen(props: {
+  defaultProfile: string;
   recentProfiles: string[];
   onOpen(session: SessionSummary): void;
   onProfilesChanged(): void;
 }) {
   const [sessions, setSessions] = useState<SessionSummary[] | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const [profile, setProfile] = useState(props.recentProfiles[0] ?? "");
+  const [profile, setProfile] = useState(props.defaultProfile);
+  const [pickProfile, setPickProfile] = useState(false);
   const [creating, setCreating] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
@@ -73,27 +75,36 @@ export function SessionsScreen(props: {
         </button>
       </div>
       <form className="row new-session" onSubmit={create}>
-        <label htmlFor="profile">New session with sandbox profile</label>
-        <input
-          id="profile"
-          list="recent-profiles"
-          placeholder="base"
-          value={profile}
-          onChange={(e) => setProfile(e.target.value)}
-        />
-        <datalist id="recent-profiles">
-          {props.recentProfiles.map((p) => (
-            <option key={p} value={p} />
-          ))}
-        </datalist>
         <button type="submit" className="primary" disabled={creating || profile.trim() === ""}>
           {creating ? "Creating…" : "New session"}
         </button>
+        {pickProfile ? (
+          <>
+            <label htmlFor="profile">sandbox profile</label>
+            <input
+              id="profile"
+              list="recent-profiles"
+              placeholder={props.defaultProfile}
+              value={profile}
+              onChange={(e) => setProfile(e.target.value)}
+            />
+            <datalist id="recent-profiles">
+              {[props.defaultProfile, ...props.recentProfiles]
+                .filter((p, i, all) => all.indexOf(p) === i)
+                .map((p) => (
+                  <option key={p} value={p} />
+                ))}
+            </datalist>
+          </>
+        ) : (
+          <span className="hint small">
+            with sandbox profile <code>{profile}</code>{" "}
+            <button type="button" className="link" onClick={() => setPickProfile(true)}>
+              change
+            </button>
+          </span>
+        )}
       </form>
-      <p className="hint small">
-        Profile names come from the server's config; the API does not list them, so the app
-        remembers the ones you used.
-      </p>
       {error && <p className="error">{error}</p>}
       {!shown ? (
         <p className="status">Loading…</p>

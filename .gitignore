@@ -22,5 +22,6 @@ infra/config/*.local.json
 
 # Control plane: the real config and its state
 sb.config.json
+packages/desktop/sb.desktop.local.json
 .sb-state/
 images/out/

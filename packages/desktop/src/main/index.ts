@@ -23,7 +23,7 @@ import { contentSecurityPolicy } from "../shared/csp.js";
 import { Channels, type SessionView, type Settings } from "../shared/ipc.js";
 import { listAwsProfiles } from "./aws-config.js";
 import { Controller } from "./controller.js";
-import { SettingsStore } from "./settings.js";
+import { missingForConnect, SettingsStore } from "./settings.js";
 import { TranscriptCache } from "./transcript-cache.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -125,7 +125,10 @@ async function start(): Promise<void> {
   await app.whenReady();
   const userData = app.getPath("userData");
   const settings = new SettingsStore(userData);
-  await settings.load();
+  // Connection defaults for this machine: `SB_DESKTOP_CONFIG`, or the
+  // gitignored `sb.desktop.local.json` next to the package. Never committed.
+  const seedPath = process.env.SB_DESKTOP_CONFIG || join(app.getAppPath(), "sb.desktop.local.json");
+  await settings.load(seedPath);
   const cache = new TranscriptCache(join(userData, "transcripts"));
 
   // No permission (camera, notifications via the web API, ...) for web content.
@@ -195,6 +198,8 @@ async function start(): Promise<void> {
   window.on("closed", () => {
     window = undefined;
   });
+  // Everything known: connect now, so the window opens on Sessions.
+  if (missingForConnect(settings.get()).length === 0) void c.connect();
   app.on("activate", () => {
     if (!window) window = createWindow();
   });

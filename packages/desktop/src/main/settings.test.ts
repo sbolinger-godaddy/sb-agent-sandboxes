@@ -72,6 +72,46 @@ describe("settings", () => {
   });
 });
 
+describe("settings seed", () => {
+  it("fills empty connection fields from the seed file; saved values win", async () => {
+    const dir = await tempDir.make();
+    const seed = join(dir, "seed.json");
+    await writeFile(
+      seed,
+      JSON.stringify({
+        awsProfile: "ops",
+        region: "us-east-1",
+        instanceId: "i-0123456789abcdef0",
+        defaultProfile: "npm",
+        hostPort: 7878,
+      }),
+    );
+    const fresh = new SettingsStore(dir);
+    expect(await fresh.load(seed)).toMatchObject({
+      awsProfile: "ops",
+      region: "us-east-1",
+      instanceId: "i-0123456789abcdef0",
+      defaultProfile: "npm",
+    });
+    // A saved region overrides the seed; the still-empty profile is seeded.
+    await fresh.update({ region: "eu-west-1", awsProfile: "" });
+    const again = await new SettingsStore(dir).load(seed);
+    expect(again.region).toBe("eu-west-1");
+    expect(again.awsProfile).toBe("ops");
+    // A missing or broken seed is ignored.
+    expect(await new SettingsStore(await tempDir.make()).load(join(dir, "nope.json"))).toEqual(
+      defaultSettings,
+    );
+    await writeFile(seed, "{not json");
+    expect(await new SettingsStore(await tempDir.make()).load(seed)).toEqual(defaultSettings);
+  });
+
+  it("validates defaultProfile", () => {
+    expect(normalizeSettings({ defaultProfile: "browser" }).defaultProfile).toBe("browser");
+    expect(normalizeSettings({ defaultProfile: "has space" }).defaultProfile).toBe("base");
+  });
+});
+
 describe("TranscriptCache", () => {
   it("round-trips, bounds the size, and refuses path tricks", async () => {
     const dir = await tempDir.make();

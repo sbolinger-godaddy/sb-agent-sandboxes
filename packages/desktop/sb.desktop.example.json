@@ -1,0 +1,7 @@
+{
+  "awsProfile": "my-operator-profile",
+  "region": "us-east-1",
+  "instanceId": "i-0123456789abcdef0",
+  "hostPort": 7878,
+  "defaultProfile": "base"
+}

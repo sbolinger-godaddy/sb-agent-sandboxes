@@ -18,6 +18,7 @@ export function ConnectScreen(props: {
     hostPort: String(settings.hostPort),
     ssmDocument: settings.ssmDocument,
     audience: settings.audience,
+    defaultProfile: settings.defaultProfile,
   });
   const [formError, setFormError] = useState<string | undefined>();
 
@@ -38,9 +39,9 @@ export function ConnectScreen(props: {
     }
     await props.onSave({ ...form, hostPort });
     const saved = await window.sb.getSettings();
-    const dropped = (["awsProfile", "region", "instanceId", "ssmDocument"] as const).filter(
-      (key) => form[key].trim() !== "" && saved[key] !== form[key].trim(),
-    );
+    const dropped = (
+      ["awsProfile", "region", "instanceId", "ssmDocument", "defaultProfile"] as const
+    ).filter((key) => form[key].trim() !== "" && saved[key] !== form[key].trim());
     if (dropped.length > 0) {
       setFormError(`Not a valid value: ${dropped.join(", ")}.`);
       return;
@@ -60,7 +61,9 @@ export function ConnectScreen(props: {
       <h1>Connect to a control plane</h1>
       <p className="hint">
         The app starts an SSM port-forward to the sandbox host and signs every API request with your
-        AWS credentials (SigV4), like <code>sb --auth sigv4</code>.
+        AWS credentials (SigV4), like <code>sb --auth sigv4</code>. Put these values in a gitignored{" "}
+        <code>sb.desktop.local.json</code> next to the package and the app connects on launch
+        without this screen.
       </p>
       <form onSubmit={connect} className="grid">
         <label htmlFor="awsProfile">AWS profile</label>
@@ -114,6 +117,9 @@ export function ConnectScreen(props: {
 
         <label htmlFor="audience">SigV4 audience</label>
         <input id="audience" placeholder="(server default)" {...field("audience")} />
+
+        <label htmlFor="defaultProfile">Default sandbox profile</label>
+        <input id="defaultProfile" placeholder="base" {...field("defaultProfile")} />
 
         <div />
         <div className="actions">
