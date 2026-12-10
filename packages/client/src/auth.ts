@@ -10,7 +10,7 @@
  * Credentials are sent only to the configured API URL.
  */
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
-import { sigv4AuthorizationHeader } from "@sb-agent-sandboxes/control-plane";
+import { sigv4AuthorizationHeader } from "@sb-agent-sandboxes/control-plane/client";
 import type { AwsCredentialIdentityProvider } from "@smithy/types";
 
 export interface ClientAuth {

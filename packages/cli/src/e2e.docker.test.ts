@@ -13,9 +13,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ApiClient } from "@sb-agent-sandboxes/client";
 import type { SessionEvent } from "@sb-agent-sandboxes/control-plane";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ApiClient } from "./client.js";
 
 const IMAGE = process.env.SB_DOCKER_TEST_IMAGE ?? "node:22-bookworm-slim";
 const NETWORK = "sb-sandboxes-e2e";

@@ -1,5 +1,5 @@
+import { ApiClient } from "@sb-agent-sandboxes/client";
 import { describe, expect, it } from "vitest";
-import { ApiClient } from "./client.js";
 import { formatEvent, sanitize } from "./format.js";
 
 describe("formatEvent", () => {

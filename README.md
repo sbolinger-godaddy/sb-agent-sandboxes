@@ -20,6 +20,7 @@ Roughly "Amp Orbs for one person, that you run yourself."
 | `packages/sandbox-firecracker` | The production `SandboxProvider`: one jailed Firecracker microVM per sandbox, guest agent over vsock, one tap whose only reachable address is the sandbox's broker listener, real snapshot pause/resume. See [docs/firecracker.md](docs/firecracker.md). |
 | `images/` | Reproducible guest artifacts: pinned kernel, `base` and `browser` root filesystems, manifest. See [images/README.md](images/README.md). |
 | `packages/control-plane` | The long-running service: sessions (bound to the principal that created them), the durable agent loop (Pi Durable over SQLite), the sandbox `ExecutionEnv`, the idle scheduler, LLM providers (including the SigV4 gateway), and the authenticated API (token, SigV4 or mTLS). See [docs/control-plane.md](docs/control-plane.md) and [docs/auth.md](docs/auth.md). |
+| `packages/client` | The API client shared by `sb` and the desktop app: HTTP and WebSocket events, the `token` / `sigv4` / `mtls` client auth, a reconnecting subscription, and `transcriptReducer` (events to a transcript model). |
 | `packages/cli` | `sb`, a small client for the API (`--auth token\|sigv4\|mtls`). |
 | `infra/` | AWS CDK app: private VPC, the `.metal` sandbox host, Secrets Manager, buckets and log groups. Public shape; your values stay in a gitignored config. See [docs/aws.md](docs/aws.md). |
 

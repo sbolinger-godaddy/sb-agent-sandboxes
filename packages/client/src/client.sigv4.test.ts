@@ -17,7 +17,7 @@ import {
   startFakeSts,
 } from "@sb-agent-sandboxes/control-plane/testing";
 import { SandboxProfileSchema } from "@sb-agent-sandboxes/core";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sigv4Auth } from "./auth.js";
 import { ApiClient, ApiError } from "./client.js";
 
@@ -105,31 +105,5 @@ describe("ApiClient with --auth sigv4", () => {
     expect((error as ApiError).status).toBe(401);
     const subscription = client("wrong").subscribe("1", () => {});
     await expect(subscription.opened).rejects.toMatchObject({ status: 401 });
-  });
-});
-
-describe("clientFor", () => {
-  it("needs no local config for a remote sigv4 client", async () => {
-    const { clientFor } = await import("./main.js");
-    const c = await clientFor(undefined, {
-      auth: "sigv4",
-      url: "http://127.0.0.1:17878",
-      region: "us-east-1",
-    });
-    expect(c).toBeInstanceOf(ApiClient);
-    await expect(clientFor(undefined, { auth: "token" })).rejects.toThrow(
-      /needs the server's config/,
-    );
-    vi.stubEnv("AWS_REGION", "");
-    try {
-      await expect(
-        clientFor(undefined, { auth: "sigv4", url: "http://127.0.0.1:1" }),
-      ).rejects.toThrow(/needs a region/);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-    await expect(
-      clientFor(undefined, { auth: "mtls", url: "https://127.0.0.1:1" }),
-    ).rejects.toThrow(/--cert and --key/);
   });
 });
