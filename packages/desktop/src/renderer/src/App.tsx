@@ -37,7 +37,17 @@ export function App() {
   if (!settings) return <div className="loading">Loading…</div>;
 
   const connected = status.state === "connected" || status.state === "reconnecting";
-  const screen = !connected || showConnect ? "connect" : openId ? "session" : "sessions";
+  // Connect is shown on request, or when the app cannot get to Sessions by
+  // itself (settings missing, or the connection failed). While connecting
+  // from a prepared machine the user sees only the status pill.
+  const screen =
+    showConnect || (!connected && status.state !== "starting")
+      ? "connect"
+      : !connected
+        ? "connecting"
+        : openId
+          ? "session"
+          : "sessions";
 
   return (
     <div className="app">
@@ -74,8 +84,10 @@ export function App() {
             onConnected={() => setShowConnect(false)}
           />
         )}
+        {screen === "connecting" && <p className="status busy">Connecting to the sandbox host…</p>}
         {screen === "sessions" && (
           <SessionsScreen
+            defaultProfile={settings.defaultProfile}
             recentProfiles={settings.recentProfiles}
             onOpen={(session: SessionSummary) => setOpenId(session.id)}
             onProfilesChanged={() => void window.sb.getSettings().then(setSettings)}

@@ -15,7 +15,9 @@ pnpm --filter @sb-agent-sandboxes/desktop dev     # builds the workspace package
 
 `pnpm --filter @sb-agent-sandboxes/desktop build` writes the bundles to `packages/desktop/out/`, and `start` runs them. There is no installer in this slice (see [Not in this slice](#not-in-this-slice)).
 
-On the **Connect** screen, fill in:
+**Skip the Connect screen.** Copy `packages/desktop/sb.desktop.example.json` to `packages/desktop/sb.desktop.local.json` (gitignored) and fill in your profile, region and instance id. On launch the app reads it, connects, and opens on **Sessions**, where **New session** is one click (it uses `defaultProfile`, `base` unless you change it; *change* picks another). `SB_DESKTOP_CONFIG=/path/to/file.json` points at a seed file elsewhere. Values you later save on the Connect screen win over the seed; the seed only fills fields that are empty.
+
+Otherwise, on the **Connect** screen, fill in:
 
 | Field | What to enter |
 |---|---|
@@ -25,10 +27,11 @@ On the **Connect** screen, fill in:
 | Host port | The API port on the host, 7878 unless you changed `api.port`. |
 | SSM document | `AWS-StartPortForwardingSession` (the default), or your deployment's `<name>-api-port-forward`. See below. |
 | SigV4 audience | Empty, unless the server sets `api.auth.audience`. |
+| Default sandbox profile | What **New session** uses; `base` by default. |
 
 Then **Connect**. The status line shows each step: starting the port-forward, testing the API (`GET /v1/sessions`), then "Connected through the port-forward on local port N".
 
-**Sessions** lists your sessions: id, sandbox profile, state (idle, busy, needs input, archived) and creation time. **New session** takes a sandbox profile name such as `base`. The API has no endpoint that lists profiles (they live in the server's config), so the app remembers the names you have used and offers them as suggestions. **Archive** asks first, then stops the session and destroys its sandbox; the conversation is kept.
+**Sessions** lists your sessions: id, sandbox profile, state (idle, busy, needs input, archived) and creation time. **New session** creates one with the default sandbox profile; *change* lets you type another. The API has no endpoint that lists profiles (they live in the server's config), so the app remembers the names you have used and offers them as suggestions. **Archive** asks first, then stops the session and destroys its sandbox; the conversation is kept.
 
 A **session** shows its transcript: your messages, the agent's text as it streams, and each tool call. Click a tool call to expand its arguments and live output. When the agent asks a question, a highlighted answer box appears above the composer and the app shows a system notification. Clicking the notification opens that session. ⌘/Ctrl+Enter sends a message.
 
@@ -81,7 +84,7 @@ The app signs every request and every WebSocket upgrade exactly like `sb --auth 
 
 Everything is in the app's data directory: `~/Library/Application Support/sb-agent-sandboxes-desktop/` on macOS, `%APPDATA%\sb-agent-sandboxes-desktop\` on Windows, `~/.config/sb-agent-sandboxes-desktop/` on Linux.
 
-- `settings.json`: profile name, region, instance id, host port, SSM document, audience, and the last 10 sandbox profile names. No credentials. Written atomically, mode 0600.
+- `settings.json`: profile name, region, instance id, host port, SSM document, audience, default sandbox profile, and the last 10 sandbox profile names. No credentials. Written atomically, mode 0600.
 - `transcripts/<region>_<instance id>/<session id>.json`: one transcript per session. The server does not replay history to a new subscriber; it streams events from the moment the app subscribes. So the app keeps what it has seen, and shows it when you open the session again. Each file is capped at 2 MB, dropping the oldest items first. Anything that happened while the app was not watching is missing from it. When the app reconnects after a gap, the transcript says so ("Disconnected for a while: events in between are missing"), and the session's state is reloaded from `GET /v1/sessions/:id`. Delete the directory to clear the cache.
 
 The app reads the AWS config file (`~/.aws/config`, or `AWS_CONFIG_FILE`) only to list its `[profile …]` section names. It never opens `~/.aws/credentials`; the AWS SDK and CLI read whatever they need themselves.

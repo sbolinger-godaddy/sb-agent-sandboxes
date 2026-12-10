@@ -17,6 +17,7 @@ export const defaultSettings: Settings = {
   hostPort: 7878,
   ssmDocument: AWS_PORT_FORWARD_DOCUMENT,
   audience: "",
+  defaultProfile: "base",
   recentProfiles: [],
 };
 
@@ -44,6 +45,9 @@ export function normalizeSettings(input: unknown, base: Settings = defaultSettin
   if (document !== undefined && DOCUMENT.test(document)) out.ssmDocument = document;
   const audience = str("audience");
   if (audience !== undefined && audience.length <= 128) out.audience = audience;
+  const defaultProfile = str("defaultProfile");
+  if (defaultProfile !== undefined && SANDBOX_PROFILE.test(defaultProfile))
+    out.defaultProfile = defaultProfile;
   const port = raw.hostPort;
   if (typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65536)
     out.hostPort = port;
@@ -73,6 +77,15 @@ export function rememberProfile(settings: Settings, profile: string): Settings {
   return { ...settings, recentProfiles };
 }
 
+/** `saved`, with each empty connection field taken from `seed`. */
+function fillEmpty(saved: Settings, seed: Settings): Settings {
+  const out = { ...saved };
+  for (const key of ["awsProfile", "region", "instanceId", "audience"] as const) {
+    if (out[key] === "") out[key] = seed[key];
+  }
+  return out;
+}
+
 export class SettingsStore {
   private current: Settings = defaultSettings;
   readonly path: string;
@@ -81,11 +94,27 @@ export class SettingsStore {
     this.path = join(userDataDir, "settings.json");
   }
 
-  async load(): Promise<Settings> {
+  /**
+   * Loads `settings.json`. With a `seedPath`, that file (an operator's
+   * gitignored `sb.desktop.local.json`, or `SB_DESKTOP_CONFIG`) fills in
+   * every connection field that is still empty, so a prepared machine
+   * connects without the Connect screen. Saved settings win over the seed.
+   */
+  async load(seedPath?: string): Promise<Settings> {
+    let seed: Settings | undefined;
+    if (seedPath) {
+      try {
+        seed = normalizeSettings(JSON.parse(await readFile(seedPath, "utf8")));
+      } catch {
+        seed = undefined;
+      }
+    }
+    const base = seed ?? defaultSettings;
     try {
-      this.current = normalizeSettings(JSON.parse(await readFile(this.path, "utf8")));
+      const saved = normalizeSettings(JSON.parse(await readFile(this.path, "utf8")), base);
+      this.current = seed ? fillEmpty(saved, seed) : saved;
     } catch {
-      this.current = defaultSettings;
+      this.current = base;
     }
     return this.current;
   }

@@ -53,6 +53,7 @@ vi.mock("electron", () => ({
   app: {
     whenReady: () => Promise.resolve(),
     getPath: () => userData,
+    getAppPath: () => userData,
     setPath: () => {},
     setName: () => {},
     commandLine: { hasSwitch: () => true },

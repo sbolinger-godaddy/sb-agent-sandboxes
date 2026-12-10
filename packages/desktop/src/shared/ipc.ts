@@ -26,6 +26,8 @@ export interface Settings {
   ssmDocument: string;
   /** SigV4 audience; empty for the server default. */
   audience: string;
+  /** Sandbox profile a new session uses unless you pick another. */
+  defaultProfile: string;
   /** Sandbox profile names used before (the API has no profiles endpoint). */
   recentProfiles: string[];
 }
