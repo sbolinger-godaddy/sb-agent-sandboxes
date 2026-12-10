@@ -22,9 +22,8 @@ Roughly "Amp Orbs for one person, that you run yourself."
 | `packages/control-plane` | The long-running service: sessions (bound to the principal that created them), the durable agent loop (Pi Durable over SQLite), the sandbox `ExecutionEnv`, the idle scheduler, LLM providers (including the SigV4 gateway), and the authenticated API (token, SigV4 or mTLS). See [docs/control-plane.md](docs/control-plane.md) and [docs/auth.md](docs/auth.md). |
 | `packages/client` | The API client shared by `sb` and the desktop app: HTTP and WebSocket events, the `token` / `sigv4` / `mtls` client auth, a reconnecting subscription, and `transcriptReducer` (events to a transcript model). |
 | `packages/cli` | `sb`, a small client for the API (`--auth token\|sigv4\|mtls`). |
+| `packages/desktop` | The desktop app (Electron): starts the SSM port-forward itself, signs every request with SigV4, shows sessions, streamed transcripts and questions. See [docs/desktop.md](docs/desktop.md). |
 | `infra/` | AWS CDK app: private VPC, the `.metal` sandbox host, Secrets Manager, buckets and log groups. Public shape; your values stay in a gitignored config. See [docs/aws.md](docs/aws.md). |
-
-Not built yet: desktop app.
 
 ## Production substrate
 
@@ -32,7 +31,7 @@ Sandboxes run as Firecracker microVMs on a Linux host with KVM (`sandbox.type: "
 
 ## On AWS
 
-`infra/` deploys one `.metal` sandbox host in a private VPC with no public IP and no inbound rule. Operators reach the API through an SSM port-forward and sign every request with their own AWS principal (`sb --auth sigv4`). Secrets live in Secrets Manager, created empty and filled by you. Walkthrough, costs and teardown: [docs/aws.md](docs/aws.md).
+`infra/` deploys one `.metal` sandbox host in a private VPC with no public IP and no inbound rule. Operators reach the API through an SSM port-forward and sign every request with their own AWS principal (`sb --auth sigv4`, or the [desktop app](docs/desktop.md), which starts the port-forward for you). Secrets live in Secrets Manager, created empty and filled by you. Walkthrough, costs and teardown: [docs/aws.md](docs/aws.md).
 
 ## Run it locally
 
@@ -85,6 +84,7 @@ pnpm lint           # biome
 pnpm typecheck
 pnpm test           # unit tests in every package
 pnpm test:docker    # builds, then runs the Docker integration and end-to-end tests
+pnpm --filter @sb-agent-sandboxes/desktop dev           # the desktop app (docs/desktop.md)
 pnpm --filter @sb-agent-sandboxes/infra synth           # cdk synth with the placeholder config (no AWS account needed)
 pnpm --filter @sb-agent-sandboxes/infra synth:existing  # the same, deploying into an existing VPC and account baseline
 ```
