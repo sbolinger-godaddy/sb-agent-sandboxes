@@ -72,7 +72,15 @@ export type PortForwardStatus =
   | { state: "failed"; error: PortForwardError };
 
 const READY = /Waiting for connections/i;
-const SSO_EXPIRED = [/Token has expired/i, /Error when retrieving token from sso/i, /sso login/i];
+// Observed AWS CLI v2 texts: "Error when retrieving token from sso: Token has expired
+// and refresh failed" (expired) and "Error loading SSO Token: Token for <session>
+// does not exist" (never logged in). Both are fixed by `aws sso login`.
+const SSO_EXPIRED = [
+  /Token has expired/i,
+  /Error when retrieving token from sso/i,
+  /Error loading SSO Token/i,
+  /sso login/i,
+];
 const PLUGIN_MISSING = /SessionManagerPlugin is not found/i;
 /** Kept of the child's stderr, for the UI. */
 const MAX_STDERR = 8 * 1024;

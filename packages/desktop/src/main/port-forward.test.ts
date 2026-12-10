@@ -101,6 +101,10 @@ describe("classifyFailure", () => {
       "sso-expired",
     );
     expect(classifyFailure("... run aws sso login with the profile ...")).toBe("sso-expired");
+    // AWS CLI v2 when the profile's SSO session was never logged in.
+    expect(
+      classifyFailure("aws: [ERROR]: Error loading SSO Token: Token for x does not exist"),
+    ).toBe("sso-expired");
     expect(classifyFailure("AccessDeniedException")).toBeUndefined();
   });
 
