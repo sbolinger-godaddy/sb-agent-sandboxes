@@ -47,7 +47,7 @@ Each VM is started by `jailer`, which:
 
 - copies the Firecracker binary into a chroot at `<stateDir>/jail/firecracker/<id>/root` and `pivot_root`s into it, in a new mount namespace;
 - starts Firecracker in a new PID namespace (`--new-pid-ns`), where it is PID 1 and cannot see or signal any other process;
-- writes CPU (`cpu.max`, so a fractional `profile.cpu` is honoured) and memory (`memory.max` = guest memory + 256 MiB for the VMM) limits to a cgroup v2 under `sb-firecracker/<id>`;
+- writes CPU (`cpu.max`, so a fractional `profile.cpu` is honoured) and memory limits to a cgroup v2 under `sb-firecracker/<id>`: `memory.high` = guest memory + 256 MiB for the VMM, above which the kernel reclaims the host page cache the guest's disk I/O accumulates (charged to the same cgroup) and throttles the VM, and `memory.max` 512 MiB higher still as the hard stop;
 - drops to the configured uid/gid and execs Firecracker with its default seccomp filter (never `--no-seccomp`).
 
 Inside the jail are only: the kernel and a private copy of the root filesystem (owned by the VM's uid; nothing is shared between VMs, not even an inode), the read-only config drive, the API and vsock sockets, and snapshots. Firecracker gets no environment from the control plane.

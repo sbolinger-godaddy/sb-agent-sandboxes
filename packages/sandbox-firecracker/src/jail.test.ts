@@ -1,6 +1,13 @@
 import { SandboxProfileSchema } from "@sb-agent-sandboxes/core";
 import { describe, expect, it } from "vitest";
-import { IN_JAIL, jailerArgs, sandboxPaths, VMM_MEMORY_OVERHEAD_MIB, vmConfig } from "./jail.js";
+import {
+  IN_JAIL,
+  jailerArgs,
+  PAGE_CACHE_HEADROOM_MIB,
+  sandboxPaths,
+  VMM_MEMORY_OVERHEAD_MIB,
+  vmConfig,
+} from "./jail.js";
 import { DEFAULT_POOL, parsePool, slotAddresses } from "./network.js";
 
 const profile = SandboxProfileSchema.parse({
@@ -63,10 +70,10 @@ describe("jailerArgs", () => {
     expect(args).not.toContain("--daemonize");
   });
 
-  it("limits CPU (fractional) and memory (guest + VMM overhead) through cgroup v2", () => {
+  it("limits CPU (fractional) and memory (reclaim at guest + VMM overhead, kill above the page-cache headroom) through cgroup v2", () => {
     const args = jailerArgs({ ...base, cgroupParent: "sb-firecracker" });
     const at = args.indexOf("--cgroup-version");
-    expect(args.slice(at, at + 8)).toEqual([
+    expect(args.slice(at, at + 10)).toEqual([
       "--cgroup-version",
       "2",
       "--parent-cgroup",
@@ -74,7 +81,9 @@ describe("jailerArgs", () => {
       "--cgroup",
       "cpu.max=150000 100000",
       "--cgroup",
-      `memory.max=${(2048 + VMM_MEMORY_OVERHEAD_MIB) * 1024 * 1024}`,
+      `memory.high=${(2048 + VMM_MEMORY_OVERHEAD_MIB) * 1024 * 1024}`,
+      "--cgroup",
+      `memory.max=${(2048 + VMM_MEMORY_OVERHEAD_MIB + PAGE_CACHE_HEADROOM_MIB) * 1024 * 1024}`,
     ]);
     expect(args.indexOf("--")).toBeGreaterThan(at);
   });
