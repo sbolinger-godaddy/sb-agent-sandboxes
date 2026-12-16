@@ -71,6 +71,9 @@ function fakeWorld(dir: string) {
     copySparse: async (source, destination) => {
       await writeFile(destination, await readFile(source));
     },
+    growImage: async (path, sizeBytes) => {
+      commands.push(`grow ${path} ${sizeBytes}`);
+    },
     removeCgroup: async () => {},
     preflight: async () => {},
   };
@@ -212,6 +215,22 @@ describe("FirecrackerSandboxProvider (fake host)", () => {
     host.conn.destroy();
     return out;
   }
+
+  it("grows the private rootfs to the profile's diskMb before boot, and only then", async () => {
+    const small = await provider().create(profile);
+    expect(world.commands.some((c) => c.startsWith("grow "))).toBe(false);
+    await small.destroy();
+    world.commands.length = 0;
+
+    const big = await provider().create({ ...profile, diskMb: 20_480 });
+    const root = join(stateDir, "jail", "firecracker", big.id, "root");
+    const grow = world.commands.indexOf(
+      `grow ${join(root, "rootfs.ext4")} ${20_480 * 1024 * 1024}`,
+    );
+    const spawn = world.commands.findIndex((c) => c.startsWith("spawn "));
+    expect(grow).toBeGreaterThanOrEqual(0);
+    expect(grow).toBeLessThan(spawn);
+  });
 
   it("refuses to run Firecracker as root and rejects over-long state dirs", () => {
     expect(() => provider({ uid: 0 })).toThrow(/must not be 0/);

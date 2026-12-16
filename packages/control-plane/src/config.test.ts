@@ -66,6 +66,17 @@ describe("config", () => {
     ).toBe(true);
   });
 
+  it("passes broker limit overrides through and rejects nonsense values", () => {
+    expect(parseConfig(base, "/etc/sb").egress.limits).toEqual({});
+    expect(
+      parseConfig({ ...base, egress: { limits: { maxTunnelsPerSandbox: 512 } } }, "/etc/sb").egress
+        .limits,
+    ).toEqual({ maxTunnelsPerSandbox: 512 });
+    expect(
+      ConfigSchema.safeParse({ ...base, egress: { limits: { maxTunnelsPerSandbox: 0 } } }).success,
+    ).toBe(false);
+  });
+
   it("caps the egress secret cache at 60 seconds", () => {
     expect(ConfigSchema.safeParse({ ...base, egress: { secretCacheMs: 60_001 } }).success).toBe(
       false,

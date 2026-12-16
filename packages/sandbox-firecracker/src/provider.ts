@@ -321,6 +321,9 @@ class FirecrackerSandbox implements Sandbox {
     await host.chown(this.paths.inRoot(IN_JAIL.kernel), uid, gid);
     // The writable root filesystem: a sparse, reflinked-where-possible copy of the image.
     await host.copySparse(image, this.paths.inRoot(IN_JAIL.rootfs));
+    if (this.profile.diskMb !== undefined) {
+      await host.growImage(this.paths.inRoot(IN_JAIL.rootfs), this.profile.diskMb * 1024 * 1024);
+    }
     await chmod(this.paths.inRoot(IN_JAIL.rootfs), 0o600);
     await host.chown(this.paths.inRoot(IN_JAIL.rootfs), uid, gid);
 

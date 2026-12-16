@@ -255,6 +255,26 @@ const EgressConfigSchema = z
     uplinkNetwork: z.string().min(1).optional(),
     /** Cache secret values in memory for up to this long. Default 0: fetch per request. */
     secretCacheMs: z.number().int().min(0).max(MAX_SECRET_CACHE_MS).default(0),
+    /**
+     * Per-sandbox broker limits to override (`BrokerLimits` in the egress
+     * broker): `maxTunnelsPerSandbox`, `maxConnectionsPerSandbox`, timeouts
+     * and size caps. Package managers open many connections at once; raise
+     * `maxTunnelsPerSandbox` if the audit log shows "too many open tunnels".
+     */
+    limits: z
+      .object({
+        maxHeaderBytes: z.number().int().min(1024).max(1_048_576),
+        maxRequestBodyBytes: z.number().int().min(0),
+        headersTimeoutMs: z.number().int().min(1000),
+        requestTimeoutMs: z.number().int().min(1000),
+        upstreamIdleTimeoutMs: z.number().int().min(1000),
+        tunnelIdleTimeoutMs: z.number().int().min(1000),
+        maxTunnelsPerSandbox: z.number().int().min(1).max(65_536),
+        maxConnectionsPerSandbox: z.number().int().min(1).max(65_536),
+        preambleTimeoutMs: z.number().int().min(100),
+      })
+      .partial()
+      .default({}),
     /** Audit sink: JSON lines on stderr and/or appended to a file in the egress state dir. */
     audit: AuditConfigSchema,
   })

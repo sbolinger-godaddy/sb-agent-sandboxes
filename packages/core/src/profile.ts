@@ -22,6 +22,13 @@ export const SandboxProfileSchema = z.object({
   /** Virtual CPUs. Fractional values are allowed where the substrate supports them. */
   cpu: z.number().positive().max(64).default(2),
   memoryMb: z.number().int().min(256).max(262_144).default(4096),
+  /**
+   * Size of the sandbox's writable root filesystem in MiB. Absent: the
+   * image's own size. Larger: the sandbox's private copy of the image is
+   * grown to this size before boot (sparse, so unused space costs nothing
+   * on the host until written). Never smaller than the image.
+   */
+  diskMb: z.number().int().min(512).max(4_194_304).optional(),
   /** Name of the `EgressPolicy` governing this sandbox's outbound traffic. */
   egressPolicy: ResourceNameSchema,
   /**
