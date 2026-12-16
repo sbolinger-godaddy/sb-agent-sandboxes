@@ -20,7 +20,7 @@
 - **Root** for the control plane process. The provider runs `jailer` (which needs root to chroot, `mknod` and drop privileges), creates tap devices with `ip`, and installs nftables rules with `nft`. Firecracker itself never runs as root.
 - **An unprivileged uid/gid** for the VMs (config `uid`/`gid`), e.g. `useradd --system --uid 64000 --no-create-home --shell /usr/sbin/nologin sbfc`. It must not be 0.
 - **cgroup v2** mounted at `/sys/fs/cgroup`, and a parent cgroup for the VMs: `mkdir /sys/fs/cgroup/sb-firecracker` (or set `cgroupParent: null` to skip CPU and memory limits).
-- `iproute2`, `nftables` (`nft`), and GNU `cp` (for `--reflink=auto --sparse=always`).
+- `iproute2`, `nftables` (`nft`), GNU `cp` (for `--reflink=auto --sparse=always`) and `resize2fs` (e2fsprogs) for profiles with `diskMb`.
 - A **short, symlink-free, absolute `stateDir`** on a filesystem with room for every sandbox's root filesystem and snapshots. The jail's Unix socket paths are built from it and must fit in 107 bytes; the provider refuses longer paths at startup. A filesystem with reflinks (XFS, btrfs) makes each sandbox's rootfs copy instant and shares unchanged blocks. The AWS stack formats its state volume as XFS with reflinks ([aws.md](aws.md#the-host)).
 
 Config (`sb.config.json`):
@@ -54,7 +54,7 @@ Inside the jail are only: the kernel and a private copy of the root filesystem (
 
 What the guest sees:
 
-- `/dev/vda`: its root filesystem, a sparse copy of the profile's image.
+- `/dev/vda`: its root filesystem, a sparse copy of the profile's image, grown to the profile's `diskMb` if set (the copy is truncated to that size and `resize2fs` run on it before boot; the hole costs nothing until written).
 - `/dev/vdb`: the **config drive**, a read-only tar with the `env` file and the broker CA. That env, the public proxy and CA settings from `guestProxyEnv()` in core, is the only environment the agent and `dockerd` get. It is the same variable set as the Docker substrate.
 - `vsock` port 1024: the guest agent. The guest's first message on every connection is still `lifecycle.ready`.
 - With egress on, `eth0` on a /30. Without it, no network device at all.

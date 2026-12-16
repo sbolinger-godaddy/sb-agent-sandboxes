@@ -12,7 +12,11 @@ export interface BrokerLimits {
   upstreamIdleTimeoutMs: number;
   /** An opaque or inspected tunnel idle for this long is closed. */
   tunnelIdleTimeoutMs: number;
-  /** Open CONNECT tunnels per sandbox; more get `429`. */
+  /**
+   * Open CONNECT tunnels per sandbox; more get `429`. Package managers open
+   * dozens at once (pnpm's default network concurrency is 16 per package
+   * set, and each tarball is its own tunnel), so the default is generous.
+   */
   maxTunnelsPerSandbox: number;
   /** Open connections to a sandbox's listener; more are refused at accept. */
   maxConnectionsPerSandbox: number;
@@ -27,7 +31,7 @@ export const DEFAULT_LIMITS: BrokerLimits = {
   requestTimeoutMs: 300_000,
   upstreamIdleTimeoutMs: 60_000,
   tunnelIdleTimeoutMs: 300_000,
-  maxTunnelsPerSandbox: 64,
+  maxTunnelsPerSandbox: 256,
   maxConnectionsPerSandbox: 256,
   preambleTimeoutMs: 5_000,
 };

@@ -72,6 +72,7 @@ async function egressBroker(
     policies: config.egressPolicies,
     ...(secrets ? { secrets } : {}),
     secretCacheMs: egress.secretCacheMs,
+    limits: egress.limits,
     audit: await auditSinkFromConfig(egress.stateDir, egress.audit),
   });
 }

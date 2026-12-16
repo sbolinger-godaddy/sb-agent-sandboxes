@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, chown, readFile, realpath, rmdir } from "node:fs/promises";
+import { access, chown, readFile, realpath, rmdir, stat, truncate } from "node:fs/promises";
 import { basename } from "node:path";
 import { SandboxesError } from "@sb-agent-sandboxes/core";
 import { FirecrackerError } from "./errors.js";
@@ -51,6 +51,11 @@ export interface HostCommands {
   chown(path: string, uid: number, gid: number): Promise<void>;
   /** Copies a disk image, sharing blocks (reflink) where the filesystem can and keeping holes. */
   copySparse(source: string, destination: string): Promise<void>;
+  /**
+   * Grows an unmounted ext4 image file to `sizeBytes` (sparse) and its
+   * filesystem with it. No-op if the file is already that large or larger.
+   */
+  growImage(path: string, sizeBytes: number): Promise<void>;
   /** Removes an empty cgroup v2 directory. Succeeds if it does not exist. */
   removeCgroup(path: string): Promise<void>;
   /** Rejects with a `host_misconfigured` error unless this host can run jailed VMs. */
@@ -115,6 +120,14 @@ export const systemHost: HostCommands = {
     systemHost
       .run("cp", ["--reflink=auto", "--sparse=always", "--no-preserve=all", source, destination])
       .then(() => undefined),
+  growImage: async (path, sizeBytes) => {
+    if ((await stat(path)).size >= sizeBytes) return;
+    // A hole, not zeros: the copy stays sparse. resize2fs then extends the
+    // filesystem into it; the image is freshly copied and never mounted,
+    // so no fsck is needed first.
+    await truncate(path, sizeBytes);
+    await systemHost.run("resize2fs", [path]);
+  },
   removeCgroup: async (path) => {
     // EBUSY until the killed VMM has been reaped by its new parent (init).
     for (let attempt = 0; ; attempt++) {

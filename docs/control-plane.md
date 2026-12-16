@@ -255,9 +255,9 @@ Sessions are bound to `Principal.id` (above). `sb` picks the client side with `-
 | `api` | `{host: "127.0.0.1" \| "::1", port, auth}`. `auth` is `{type: "token"}` (default), `{type: "sigv4", region, allow, audience?, stsEndpoint?, maxClockSkewSeconds?, bindTo?}` or `{type: "mtls", certPath, keyPath, clientCaPath?, allow}` ([auth.md](auth.md)). |
 | `sandbox` | `{type: "docker", network?, connectMode?}`, or `{type: "firecracker", kernelPath, images, uid, gid, ...}` (see [firecracker.md](firecracker.md#host-prerequisites)). |
 | `secrets` | `{type: "file", path}`, `{type: "env", prefix}`, or `{type: "aws-secrets-manager", prefix, region?, cacheTtlMs?}` (secret `NAME` is `<prefix>/NAME`; values cached in memory for 60 s by default and zeroed on expiry). Required if any provider names an `apiKeySecret` or any egress policy injects a credential. |
-| `profiles` | `SandboxProfile[]` from `@sb-agent-sandboxes/core`. |
+| `profiles` | `SandboxProfile[]` from `@sb-agent-sandboxes/core`: `name`, `image`, `cpu`, `memoryMb`, `egressPolicy`, optional `idleTimeoutSeconds` and `diskMb` (Firecracker: grow the sandbox's root filesystem to this size; the image ships with about 1.5 GiB free, which a large monorepo install exceeds). |
 | `egressPolicies` | `EgressPolicy[]`. Every profile references one; the egress broker enforces it. See [egress.md](egress.md). |
-| `egress` | `{enabled?, stateDir?, listen?, relayImage?, uplinkNetwork?, secretCacheMs?, audit?: {stderr, file}}`. `sb serve` starts the broker in-process. With `enabled: false` sandboxes get no network at all. |
+| `egress` | `{enabled?, stateDir?, listen?, relayImage?, uplinkNetwork?, secretCacheMs?, limits?, audit?: {stderr, file}}`. `sb serve` starts the broker in-process. With `enabled: false` sandboxes get no network at all. `limits` overrides the broker's per-sandbox caps (`maxTunnelsPerSandbox`, `maxConnectionsPerSandbox`, timeouts, sizes; see [egress.md](egress.md)). |
 | `providers` | LLM providers (above). |
 | `defaultModel` | `{provider, model}` for new sessions. |
 | `workdir` | The agent's working directory in the sandbox (default `/workspace`). |
