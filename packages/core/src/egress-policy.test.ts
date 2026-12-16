@@ -166,13 +166,25 @@ describe("decide", () => {
     it.each([
       "/my-org/../other-org/repo",
       "/my-org/%2e%2e/x",
+      "/my-org/%252e%252e/x",
       "/my-org%2fx",
+      "/my-org/x%00",
+      "/my-org/%zz",
       "/my-org/./x",
       "my-org/x",
     ])("denies ambiguous path %j", (path) => {
       expect(decide(p, https("github.com", { method: "GET", path }))).toMatchObject({
         action: "deny",
+        reason: "ambiguous request path",
       });
+    });
+
+    it("accepts an encoded slash inside the prefix, as npm uses for scoped packages", () => {
+      const decision = decide(
+        p,
+        https("github.com", { method: "GET", path: "/my-org/@scope%2Fname?write=true" }),
+      );
+      expect(decision).toMatchObject({ action: "allow", ruleIndex: 0 });
     });
 
     it("never injects over plain http", () => {

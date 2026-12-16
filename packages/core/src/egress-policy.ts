@@ -190,7 +190,14 @@ export function decide(policy: EgressPolicy, request: EgressRequest): EgressDeci
     if (rule.pathPrefixes) {
       const path = normalizePath(request.path ?? "");
       if (path === undefined) return deny("ambiguous request path");
-      if (!rule.pathPrefixes.some((prefix) => path.startsWith(prefix))) continue;
+      // A prefix must match both readings of the path: as sent, and with
+      // percent-encoding removed. Upstreams differ on which one they use,
+      // so a path that matches only one is not safely attributable.
+      const matches = rule.pathPrefixes.map(
+        (prefix) => Number(path.raw.startsWith(prefix)) + Number(path.decoded.startsWith(prefix)),
+      );
+      if (matches.some((n) => n === 1)) return deny("ambiguous request path");
+      if (!matches.some((n) => n === 2)) continue;
     }
     if (rule.inject && request.scheme !== "https") {
       return deny("credentials are only injected over https");
@@ -271,11 +278,32 @@ function hostMatches(pattern: string, host: string): boolean {
   return pattern === host;
 }
 
-/** Strips the query; returns undefined for paths whose meaning is ambiguous. */
-function normalizePath(raw: string): string | undefined {
+/**
+ * Strips the query and returns the path as sent (`raw`) and with
+ * percent-encoding removed, repeatedly until stable (`decoded`), so a
+ * prefix can be checked against both readings. Returns undefined for paths
+ * whose meaning is ambiguous however they are read: relative paths,
+ * malformed encoding, `.` or `..` segments (encoded or not), backslashes
+ * and control characters. An encoded slash (`%2F`) by itself is fine: npm
+ * registries use it for scoped packages, and the double match in `decide`
+ * keeps it from crossing a prefix boundary.
+ */
+function normalizePath(raw: string): { raw: string; decoded: string } | undefined {
   const path = raw.split(/[?#]/, 1)[0] ?? "";
   if (!path.startsWith("/")) return undefined;
-  if (/%2e|%2f|%5c|\\/i.test(path)) return undefined;
-  if (path.split("/").some((segment) => segment === "." || segment === "..")) return undefined;
-  return path;
+  let decoded = path;
+  for (let round = 0; round < 3; round++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      return undefined;
+    }
+    if (next === decoded) break;
+    decoded = next;
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is rejected
+  if (/[\\\u0000-\u001f\u007f]/.test(decoded)) return undefined;
+  if (decoded.split("/").some((segment) => segment === "." || segment === "..")) return undefined;
+  return { raw: path, decoded };
 }
