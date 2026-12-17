@@ -88,9 +88,18 @@ export interface JailerInput {
   cgroupParent?: string;
 }
 
-/** Guest memory plus what the VMM itself needs (device emulation, page tables). */
+/** What the VMM itself needs above guest memory (device emulation, page tables). */
 export const VMM_MEMORY_OVERHEAD_MIB = 256;
+/**
+ * The host page cache for the guest's disk I/O is charged to the VM's cgroup
+ * as well. `memory.high` at guest + VMM overhead makes the kernel reclaim
+ * that cache (throttling the VM) once it is exceeded; `memory.max`, this much
+ * further up, is the hard stop. With only a hard limit, a VM that had touched
+ * all its memory and then wrote a lot (a monorepo install) was OOM-killed.
+ */
+export const PAGE_CACHE_HEADROOM_MIB = 512;
 const CPU_PERIOD_US = 100_000;
+const mib = (n: number) => n * 1024 * 1024;
 
 /**
  * `jailer` arguments. Jailer chroots into `<stateDir>/jail/<exec>/<id>/root`,
@@ -109,7 +118,9 @@ export function jailerArgs(input: JailerInput): string[] {
         "--cgroup",
         `cpu.max=${Math.round(input.profile.cpu * CPU_PERIOD_US)} ${CPU_PERIOD_US}`,
         "--cgroup",
-        `memory.max=${(input.profile.memoryMb + VMM_MEMORY_OVERHEAD_MIB) * 1024 * 1024}`,
+        `memory.high=${mib(input.profile.memoryMb + VMM_MEMORY_OVERHEAD_MIB)}`,
+        "--cgroup",
+        `memory.max=${mib(input.profile.memoryMb + VMM_MEMORY_OVERHEAD_MIB + PAGE_CACHE_HEADROOM_MIB)}`,
       ]
     : [];
   return [
