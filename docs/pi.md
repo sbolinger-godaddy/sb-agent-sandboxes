@@ -1,12 +1,13 @@
 # Driving sandboxes from pi
 
-`packages/cli/pi/sb-sandbox.ts` is a [pi](https://github.com/earendil-works/pi-mono) extension. Loaded into a local pi, it gives that pi five tools, so you type tasks in your usual terminal agent and it relays them to sandbox sessions:
+`packages/cli/pi/sb-sandbox.ts` is a [pi](https://github.com/earendil-works/pi-mono) extension. Loaded into a local pi, it gives that pi six tools, so you type tasks in your usual terminal agent and it relays them to sandbox sessions:
 
 | Tool | Does |
 |---|---|
 | `sandbox_new` | Create a session (`SB_PROFILE`, default `dev`); returns its id. |
 | `sandbox_send` | Send a task to a session's agent, stream its transcript, return it when the agent is done or asks a question. |
 | `sandbox_answer` | Answer that question, then stream as `sandbox_send`. |
+| `sandbox_wait` | Keep waiting for an agent that was still running when the previous call returned (after `waitSeconds`, default 1200). |
 | `sandbox_ls` | List sessions and their state. |
 | `sandbox_archive` | Stop a session and destroy its VM. |
 
@@ -33,6 +34,6 @@ With `SB_SSM_INSTANCE` set, the extension opens the SSM port-forward to the host
 | `SB_SSM_INSTANCE` | Instance id to port-forward to when the API port is closed. |
 | `SB_PROFILE` | Default profile for `sandbox_new`. Default `dev`. |
 
-A transcript longer than 60,000 characters is returned to the model as its head and tail. Cancelling the tool in pi stops the local stream only; the sandbox agent keeps running and the next `sandbox_send` to that session waits for it.
+A transcript longer than 60,000 characters is returned to the model as its head and tail. Cancelling the tool in pi stops the local stream only; the sandbox agent keeps running and `sandbox_wait` picks it up again. The same tools are available to MCP clients through [`sb-mcp`](mcp.md); both share `Relay` and `runUntilSettled` in `@sb-agent-sandboxes/client`.
 
 Put the variables in a small gitignored script (`*.local.sh` matches `.gitignore`'s `*.local.*`) if you use one host all the time.

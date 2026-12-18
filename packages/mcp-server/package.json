@@ -1,0 +1,35 @@
+{
+  "name": "@sb-agent-sandboxes/mcp-server",
+  "version": "0.1.0",
+  "description": "MCP server (stdio) that lets any MCP client, such as Claude Code or T3 Code, drive sandbox sessions.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "sb-mcp": "./bin/sb-mcp.mjs"
+  },
+  "exports": {
+    ".": {
+      "@sb-agent-sandboxes/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@sb-agent-sandboxes/cli": "workspace:*",
+    "@sb-agent-sandboxes/client": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@sb-agent-sandboxes/control-plane": "workspace:*"
+  }
+}
