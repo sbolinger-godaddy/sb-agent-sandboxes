@@ -23,6 +23,15 @@ claude mcp add -s user -t stdio sb-sandboxes \
   -- node /path/to/sb-agent-sandboxes/packages/mcp-server/bin/sb-mcp.mjs
 ```
 
-That is Claude Code's user-scope MCP configuration (`~/.claude.json`), which T3 Code's Claude threads also read. Other MCP clients take the same command and environment in their own config. The environment is the same as the pi extension's, see [pi.md](pi.md): with `SB_SSM_INSTANCE` set, the server opens the SSM port-forward itself when `SB_URL`'s port is closed and closes it when the client disconnects. The AWS CLI resolves credentials (SSO cache, `credential_process`, ...); log in with `aws sso login --profile <operator profile>` first.
+That is Claude Code's user-scope MCP configuration (`~/.claude.json`), which T3 Code's Claude threads also read. For Codex (and T3 Code threads on the Codex provider) register it in `~/.codex/config.toml` the same way:
+
+```bash
+codex mcp add sb-sandboxes \
+  --env AWS_PROFILE=<operator profile> --env SB_URL=http://127.0.0.1:7985 --env SB_REGION=us-west-2 \
+  --env SB_SSM_INSTANCE=i-0123456789abcdef0 --env SB_PROFILE=dev \
+  -- node /path/to/sb-agent-sandboxes/packages/mcp-server/bin/sb-mcp.mjs
+```
+
+Both clients load MCP servers when a session starts, so only threads started after the registration see the tools. Other MCP clients take the same command and environment in their own config. The environment is the same as the pi extension's, see [pi.md](pi.md): with `SB_SSM_INSTANCE` set, the server opens the SSM port-forward itself when `SB_URL`'s port is closed and closes it when the client disconnects. The AWS CLI resolves credentials (SSO cache, `credential_process`, ...); log in with `aws sso login --profile <operator profile>` first.
 
 Values such as the instance id and profile name are operator-specific and belong in that local config, not in this repository.
