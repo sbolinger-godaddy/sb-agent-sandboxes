@@ -22,6 +22,7 @@ Roughly "Amp Orbs for one person, that you run yourself."
 | `packages/control-plane` | The long-running service: sessions (bound to the principal that created them), the durable agent loop (Pi Durable over SQLite), the sandbox `ExecutionEnv`, the idle scheduler, LLM providers (including the SigV4 gateway), and the authenticated API (token, SigV4 or mTLS). See [docs/control-plane.md](docs/control-plane.md) and [docs/auth.md](docs/auth.md). |
 | `packages/client` | The API client shared by `sb` and the desktop app: HTTP and WebSocket events, the `token` / `sigv4` / `mtls` client auth, a reconnecting subscription, and `transcriptReducer` (events to a transcript model). |
 | `packages/cli` | `sb`, a small client for the API (`--auth token\|sigv4\|mtls`), and a [pi extension](docs/pi.md) that lets a local pi drive sandbox sessions as tools. |
+| `packages/mcp-server` | `sb-mcp`, an MCP server (stdio) so Claude Code, T3 Code or any MCP client can drive sandbox sessions as tools. See [docs/mcp.md](docs/mcp.md). |
 | `packages/desktop` | The desktop app (Electron): starts the SSM port-forward itself, signs every request with SigV4, shows sessions, streamed transcripts and questions. See [docs/desktop.md](docs/desktop.md). |
 | `infra/` | AWS CDK app: private VPC, the `.metal` sandbox host, Secrets Manager, buckets and log groups. Public shape; your values stay in a gitignored config. See [docs/aws.md](docs/aws.md). |
 
